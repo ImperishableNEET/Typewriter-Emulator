@@ -102,7 +102,7 @@ func run():
 	press(KEY_ENTER)
 	press(KEY_D)
 	rig.flush()
-	check(is_equal_approx(writer.data.events[-2].half,registered) and is_equal_approx(writer.data.events[-1].half,registered+3),"New baseline survives printing and 1½-line return")
+	check(is_equal_approx(writer.data.events[-2].half,registered) and is_equal_approx(writer.data.events[-1].half,registered+3),"New baseline survives printing and 1Â½-line return")
 	var origin:float=writer.data.half
 	var ratchet_index:float=writer.data.ratchet_half
 	rig._begin_handle("Left knob",pixel,hit,true)
@@ -111,5 +111,41 @@ func run():
 	check(is_equal_approx(writer.data.half,origin) and is_equal_approx(writer.data.ratchet_half,ratchet_index),"Cancelled adjustment restores paper and ratchet")
 	desk.save_draft()
 	check(loaded.load_file(desk.machine_profile.autosave_path) and is_equal_approx(loaded.data.platen_half-loaded.data.ratchet_half,registered-9),"New registration survives save and reopen")
+	writer.new_stock("Postcard")
+	writer.move_col(writer.bank_center_column())
+	rig.sync()
+	rig.set_carriage_view(false)
+	rig.set_rear_view(true)
+	for side in ["left","right"]:
+		var label: String = "Margin "+side
+		var rider: Node3D = rig.pivots["HildaMarginStop"+side.capitalize()]
+		var start: Vector2 = rig.camera.unproject_position(rider.global_position)*rig.size/Vector2(rig.view.size)
+		var found := false
+		for mesh: MeshInstance3D in rig.control_meshes[label]:
+			var faces: PackedVector3Array=mesh.mesh.get_faces()
+			for face in range(0,faces.size(),3):
+				var spot:=mesh.to_global((faces[face]+faces[face+1]+faces[face+2])/3.)
+				start=rig.camera.unproject_position(spot)*rig.size/Vector2(rig.view.size)
+				if Rect2(Vector2.ZERO,rig.size).has_point(start) and rig._pick(start,true).get("label")==label:
+					found=true
+					break
+			if found: break
+		check(found,"Pointer can find the mounted "+label+" rider")
+		if not found:continue
+		click.position=start
+		click.pressed=true
+		click.ctrl_pressed=false
+		rig._gui_input(click)
+		var direction := -1. if side=="left" else 1.
+		drag.position=start+direction*150.*rig.grab_axis*rig.grab_travel_px
+		rig._gui_input(drag)
+		click.position=drag.position
+		click.pressed=false
+		rig._gui_input(click)
+		check(absf(rider.position.x)>1.35 and absf(rider.position.x)<1.395,"Postcard "+side+" rider reaches last tooth on metal rail")
+	var left_at_limit:int=writer.data.left
+	writer.new_stock("Letter")
+	writer.new_stock("Postcard")
+	check(writer.data.left==left_at_limit,"Changing stock preserves rail-end stop")
 	if failures.is_empty(): print("HILDA_CARRIAGE_OK")
 	quit(0 if failures.is_empty() else 1)

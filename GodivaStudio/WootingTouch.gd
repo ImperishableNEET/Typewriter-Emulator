@@ -22,6 +22,8 @@ var shift_release_ms:=[-1,-1]
 var service_positions:Dictionary={}
 var service_release_ms:Dictionary={}
 var print_positions:Dictionary={}
+var capture_print_transitions := false
+var print_transitions: Array[Vector2] = []
 
 func shift_depth(side:int)->float:
 	var depth=shift_positions[side]
@@ -78,6 +80,7 @@ func stop():
 	service_positions.clear()
 	service_release_ms.clear()
 	print_positions.clear()
+	print_transitions.clear()
 	shift_release_ms=[-1,-1]
 	samples.clear()
 	status="Simulated touch"
@@ -132,6 +135,7 @@ func poll():
 				service_positions.clear()
 				service_release_ms.clear()
 				print_positions.clear()
+				print_transitions.clear()
 				shift_release_ms=[-1,-1]
 		elif hid in [0x100e1,0x100e5]:
 			var side=int(hid==0x100e5)
@@ -144,6 +148,8 @@ func poll():
 			service_positions[usage]=clampf(speed,-1.,1.)
 		elif hid & 0x10000:
 			var usage=hid & 0xffff
+			if capture_print_transitions and connected:
+				print_transitions.append(Vector2(usage, clampf(speed, 0.0, 1.0)))
 			if connected and speed>0.:print_positions[usage]=clampf(speed,0.,1.)
 			else:print_positions.erase(usage)
 		elif connected and stamp>=now-350.:

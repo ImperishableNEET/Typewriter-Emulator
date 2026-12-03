@@ -1,4 +1,8 @@
 extends RefCounted
+signal ribbon_advanced(travel: float)
+signal ribbon_state_restored
+signal ribbon_slack_changed
+var ribbon_contact_shift: Callable
 const PaperGrab=preload("res://PaperGrabs.gd")
 const PITCH = 14
 const MARGIN = 52
@@ -32,8 +36,11 @@ var bell := false
 var margin_held := false
 var carriage_buttons := {"left":false,"right":false}
 var hand_column := 0.
+var correcting_space_held := false
 var cache := {}
 var pending_ink := {}
+# Displacement at the type guide in machine units, with positive feed upward.
+var postcard_registration := Vector2.ZERO
 func _init(metadata,model=null):
 	# Legacy direct callers supplied only the Hermes linkage manifest.
 	machine_profile=model if model else load("res://machines/godiva/Godiva.tres")
@@ -67,12 +74,17 @@ func population_timing(profiles:Array)->Dictionary:
 	return baseline
 func pair_for(key:String)->Array:
 	return machine_profile.keyboard.faces_for(key)
-func reset(stock:="Letter",rebuild_sheet:=true):
+const RIBBON_SLACK = preload("res://machines/RibbonSlack.gd")
+const RIBBON_STATE_FIELDS = ["ribbon", "direction", "ribbon_pos", "wear", "freshness", "ribbon_slack",
+	"spool_Left", "spool_Right", "ribbon_threaded", "ribbon_route", "ribbon_from_right"]
+
+func reset(stock:="Letter",rebuild_sheet:=true,notify_ribbon:=true):
 	data={"version":1,"machine_id":machine_profile.id,"paper":stock,"col":0,"half":0,"left":0,"right":67 if stock=="Letter" else 41,"spacing":1,"tabs":[8,16,24,32,40,48,56,64],"ribbon":"Black","direction":1,"ribbon_pos":3000,"wear":{},"freshness":0.9,"touch":0.45,"alignment":0.25,"mechanical":false,"physical":false,"carbon":false,"volume":0.65,"locked":false,"jammed":false,"events":[],"seed":randi(),"bail_left":0.22,"bail_right":0.78,"bail_up":false}
 	data.keys_volume=1.
 	data.sheet_loaded=true
 	data.finished_pages=[]
 	pending_ink.clear()
+	postcard_registration=Vector2.ZERO
 	data.controls_volume=1.
 	data.spatial_audio=true
 	data.base_cover=true
@@ -85,19 +97,24 @@ func reset(stock:="Letter",rebuild_sheet:=true):
 	data.support_lift=1.
 	data.margin_released=false
 	data.touch_regulator=1
+	if machine_profile.id in ["godiva","hilda"]:data.ribbon_slack={}
 	margin_held=false
+	correcting_space_held=false
 	clear_carriage_buttons()
 	last_time=-10000
 	last_key=""
 	reset_gesture_history()
 	if rebuild_sheet:rebuild()
+	if notify_ribbon:ribbon_state_restored.emit()
 func reset_mechanism():
 	var previous=data
-	reset(previous.paper,false)
+	reset(previous.paper,false,false)
 	# Keep the material under the type guide, the existing impressions, and
 	# the user's input preferences. Re-engage the feed at its current angle.
 	for field in ["sheet_loaded","finished_pages","events","col","half","paper_side","paper_skew","platen_half","grip_half","ratchet_half","carbon","seed","physical","mechanical","keys_volume","controls_volume","spatial_audio","show_floor","camera_collision","volume","alignment","touch"]:
 		data[field]=previous[field]
+	for field in RIBBON_STATE_FIELDS:
+		if previous.has(field):data[field]=previous[field]
 	hand_column=data.col
 	data.margin_released=data.col>data.right
 	message=""
@@ -107,19 +124,21 @@ func reset_mechanism():
 func new_stock(stock:String):
 	var old=data.duplicate()
 	var old_center=bank_center_column()
-	reset(stock)
+	reset(stock,true,false)
 	data.finished_pages=old.finished_pages
 	# The stops stay on the carriage when a differently sized sheet is centered.
 	var offset=bank_center_column()-old_center
 	data.tabs=old.tabs.map(func(col):return int(col)+offset)
 	var default_right=67 if old.paper=="Letter" else 41
-	if old.paper==stock or old.left!=0 or old.right!=default_right:
+	if machine_profile.id=="hilda" or old.paper==stock or old.left!=0 or old.right!=default_right:
 		data.left=clampi(int(old.left)+offset,rail_left(),rail_right()-1)
 		data.right=clampi(int(old.right)+offset,int(data.left)+1,rail_right())
 	move_col(data.left)
 	PaperGrab.change_stock(data,old)
-	for k in ["support_lift","bail_lift","bail_up","bail_left","bail_right","center_locked","ribbon","direction","ribbon_pos","wear","freshness","touch","touch_regulator","alignment","mechanical","physical","carbon","keys_volume","controls_volume","spatial_audio","show_floor","camera_collision","base_cover","inner_pan","volume","seed"]:
+	for k in ["support_lift","bail_lift","bail_up","bail_left","bail_right","center_locked","touch","touch_regulator","alignment","mechanical","physical","carbon","keys_volume","controls_volume","spatial_audio","show_floor","camera_collision","base_cover","inner_pan","volume","seed"]:
 		data[k]=old[k]
+	for field in RIBBON_STATE_FIELDS:
+		if old.has(field):data[field]=old[field]
 	if data.center_locked:data.col=bank_center_column()
 func stock_dimensions(stock:String)->Vector2i:return Vector2i(1110,1436) if stock=="Letter" else Vector2i(740,482)
 func dimensions()->Vector2i:return stock_dimensions(data.paper)
@@ -143,6 +162,7 @@ func finish_page()->bool:
 	data.sheet_loaded=false
 	data.events=[]
 	pending_ink.clear()
+	postcard_registration=Vector2.ZERO
 	last_key=""
 	last_time=-10000
 	message=""
@@ -168,8 +188,17 @@ func decode_finished_image(encoded:String,dims:Vector2i)->Image:
 	return image if image.load_png_from_buffer(bytes)==OK else null
 func bank_center_column()->int:return roundi((dimensions().x*.5-MARGIN)/PITCH-.5)
 func max_col()->int:return floori((dimensions().x-2*MARGIN)/float(PITCH))-1
-func rail_left()->int:return ceili(-float(MARGIN)/PITCH)
-func rail_right()->int:return floori(float(dimensions().x-MARGIN)/PITCH)-1
+# Hilda's graduated rail is 2.87 model units wide. Allow the .083-wide
+# rider saddle to reach the last complete tooth at either end of the rail.
+const HILDA_RIDER_LIMIT := (2.87-.083)*.5/.0254
+
+func rail_left()->int:
+	if machine_profile.id=="hilda":return ceili((dimensions().x*.5-MARGIN)/PITCH-.5-HILDA_RIDER_LIMIT)
+	return bank_center_column()-40 # Godiva’s modeled escapement spans teeth -40 through +40.
+
+func rail_right()->int:
+	if machine_profile.id=="hilda":return floori((dimensions().x*.5-MARGIN)/PITCH-.5+HILDA_RIDER_LIMIT)
+	return bank_center_column()+40
 
 # Stops are stored in sheet columns; new_stock shifts them by the change in
 # sheet origin so each rider stays at its physical position on the carriage.
@@ -197,7 +226,17 @@ func carriage_held()->bool:
 func carriage_release_held(side:String)->bool:
 	return carriage_buttons.get(side,false)
 func carriage_column()->float:
-	return hand_column if carriage_held() else float(data.col)
+	if carriage_held():return hand_column
+	return strike_column()
+func strike_column()->float:
+	return float(data.col)-(.5 if correcting_space_held else 0.)
+func hold_correcting_space(clock:int)->bool:
+	if correcting_space_held:return false
+	var before:int=data.col
+	action(" ",clock)
+	# Store the next full tooth so a saved draft reopens with the key released.
+	correcting_space_held=data.col!=before
+	return correcting_space_held
 func clear_carriage_buttons():
 	carriage_buttons.left=false
 	carriage_buttons.right=false
@@ -442,8 +481,9 @@ func action(ch:String,clock:int,defer_ink:=false,analog_candidate:=false,pointer
 		move_col(next_tab_column())
 		return {}
 	if data.jammed:message="Typebars jammed • release to continue";return {}
-	if data.col>rail_right():message="Paper edge • return the carriage";return {}
-	if data.col>data.right and not margin_bypassed():message="Right margin • press \\ to continue or return the carriage";return {}
+	var column := floori(strike_column())
+	if column>rail_right():message="Paper edge • return the carriage";return {}
+	if column>data.right and not margin_bypassed():message="Right margin • press \\ to continue or return the carriage";return {}
 	if ch==" ":advance();return {}
 	if not mappings.has(ch):message="No key for "+ch;return {}
 	var key:String=mappings[ch][0]
@@ -470,6 +510,10 @@ func action(ch:String,clock:int,defer_ink:=false,analog_candidate:=false,pointer
 	var bin_key=str(floori(float(data.ribbon_pos)/3.0))+":"+str(data.ribbon)
 	var worn=float(data.wear.get(bin_key,0))
 	var e={"input":ch,"key":key,"glyph":face,"shift":shifted,"col":int(data.col),"half":float(data.half),"ink":data.ribbon,"power":strength,"alpha":clampf(strength*(.38+.62*data.freshness)*(1.-minf(.72,worn*.06)),.05,1.),"dx":data.alignment*(roll.randfn(0,.35)+sin(float(key.hash()%200))*.7),"dy":data.alignment*(roll.randfn(0,.39)+sin(float(key.hash()%70))*.82),"carbon":data.carbon,"miss":missed,"jam":jam}
+	var ribbon_seated := bool(data.get("spool_Left",true)) and bool(data.get("spool_Right",true))
+	if not ribbon_seated or not data.get("ribbon_threaded",true):
+		e.ink="Stencil"
+	if correcting_space_held:e.col=strike_column()
 	e.touch_regulator=int(data.touch_regulator)
 	e.merge(gesture)
 	if analog_candidate:
@@ -478,24 +522,52 @@ func action(ch:String,clock:int,defer_ink:=false,analog_candidate:=false,pointer
 		e.timing_miss=timing_miss
 	if pointer_strength>=0.:e.pointer_strength=pointer_strength
 	PaperGrab.register_strike(self,e)
+	var registration := postcard_ink_offset()
+	e.dx+=registration.x
+	e.dy+=registration.y
 	e.sheet_index=index
 	data.events.append(e);last_time=clock;last_key=key
 	if jam:message="Two bars caught • release the jam";return e
-	pending_ink[index]=true
+	pending_ink[index]={"registration":registration, "wear_bin":bin_key}
 	if missed:message="Light strike • no ink reached the sheet"
-	if data.ribbon!="Stencil" and not missed:data.wear[bin_key]=worn+1.
-	data.ribbon_pos=preload("res://RibbonRig.gd").advance(float(data.ribbon_pos),int(data.direction),meta.ribbon_rig.transport)
-	if data.ribbon_pos==6000:data.direction=-1
-	elif data.ribbon_pos==0:data.direction=1
-	if face not in machine_profile.keyboard.DEAD_FACES:advance()
+	if e.ink!="Stencil" and not missed:data.wear[bin_key]=worn+1.
+	if ribbon_seated and data.get("ribbon_threaded",true):
+		var prior_position := float(data.ribbon_pos)
+		data.ribbon_pos=preload("res://RibbonRig.gd").advance(float(data.ribbon_pos),int(data.direction),meta.ribbon_rig.transport)
+		ribbon_advanced.emit(float(data.ribbon_pos) - prior_position)
+		if data.ribbon_pos==6000:data.direction=-1
+		elif data.ribbon_pos==0:data.direction=1
+	if face not in machine_profile.keyboard.DEAD_FACES and not correcting_space_held:advance()
 	if not defer_ink:deposit(e)
 	return e
 func owns_event(e:Dictionary)->bool:
 	var index=int(e.get("sheet_index",-1))
 	return data.sheet_loaded and index>=0 and index<data.events.size() and is_same(e,data.events[index])
 
+func postcard_ink_offset()->Vector2:
+	if machine_profile.id!="hilda" and (machine_profile.id!="godiva" or data.paper!="Postcard"):return Vector2.ZERO
+	# The type guide stays fixed. Translate its contact back into the rotated
+	# sheet's material coordinates, where pixel rows increase downward.
+	var material := (-postcard_registration).rotated(-float(data.paper_skew))
+	var column_pitch := .0254 if machine_profile.id=="hilda" else .025
+	return Vector2(material.x,-material.y)*float(PITCH)/column_pitch
+
 func deposit(e:Dictionary):
-	if not owns_event(e) or not pending_ink.erase(int(e.sheet_index)):return
+	if not owns_event(e):return
+	var index := int(e.sheet_index)
+	if not pending_ink.has(index):return
+	var pending: Dictionary = pending_ink[index]
+	var initial_registration: Vector2 = pending.registration
+	var registration_delta := postcard_ink_offset()-initial_registration
+	pending_ink.erase(index)
+	e.dx+=registration_delta.x
+	e.dy+=registration_delta.y
+	if e.ink != "Stencil" and ribbon_contact_shift.is_valid():
+		var shift_mm := float(ribbon_contact_shift.call())
+		if absf(shift_mm) > 0.0001:
+			e.ribbon_shift_mm = clampf(shift_mm, -25., 25.)
+			if not e.jam and not e.miss:
+				update_shifted_wear(e, str(pending.wear_bin))
 	stamp(e,raster,carbon_page,1);texture.update(raster);carbon_texture.update(carbon_page)
 func finger(key:String)->String:
 	var k=key.to_lower()
@@ -526,22 +598,62 @@ func mask(ch:String,scale,contact:=false)->Image:
 		a.resize(PITCH*scale,roundi(PITCH*HF*scale),Image.INTERPOLATE_LANCZOS)
 		cache[k]=a
 	return cache[k]
+func band_boundary(e: Dictionary, height: int, px_per_mm: float) -> float:
+	var boundary := height * .44
+	var band := 6.35 * px_per_mm
+	if e.ink == "Black": boundary += band * .5
+	elif e.ink == "Red": boundary -= band * .5
+	return boundary - float(e.get("ribbon_shift_mm", 0.0)) * px_per_mm
+
+func update_shifted_wear(e: Dictionary, provisional: String):
+	# Reassign this single provisional strike across the pigment it actually contacted.
+	var glyph := mask(e.glyph,1)
+	var boundary := band_boundary(e,glyph.get_height(),PITCH/2.54)
+	var half_band := 6.35 * PITCH / 2.54
+	var weights := Vector2.ZERO
+	var total := 0.0
+	for y in glyph.get_height():
+		var row := 0.0
+		for x in glyph.get_width(): row += glyph.get_pixel(x,y).a
+		total += row
+		if absf(y-boundary) <= half_band:
+			if y > boundary: weights.y += row
+			else: weights.x += row
+	var residual := float(data.wear.get(provisional,0.0)) - 1.0
+	if residual > 0.0: data.wear[provisional] = residual
+	else: data.wear.erase(provisional)
+	if total <= 0.0: return
+	var cell := provisional.get_slice(":",0)
+	for color in ["Black","Red"]:
+		var portion := (weights.x if color == "Black" else weights.y) / total
+		if portion <= 0.0: continue
+		var bin := cell + ":" + str(color)
+		data.wear[bin] = float(data.wear.get(bin,0.0)) + portion
+
 func stamp(e:Dictionary,sheet:Image,copy:Image,scale:int):
 	if e.jam or e.miss:return
 	var a=mask(e.glyph,scale);var relief=mask(e.glyph,scale,true)
-	var origin=Vector2i(roundi((MARGIN+int(e.col)*PITCH+e.dx)*scale),roundi((BASE+float(e.half)*LEADING*.5-1.125*PITCH+e.dy)*scale))
+	var origin=Vector2i(roundi((MARGIN+float(e.col)*PITCH+e.dx)*scale),roundi((BASE+float(e.half)*LEADING*.5-1.125*PITCH+e.dy)*scale))
+	var shift_mm := float(e.get("ribbon_shift_mm", 0.0))
+	var px_per_mm := PITCH * scale / 2.54
+	var half_band := 6.35 * px_per_mm
+	var boundary := band_boundary(e,a.get_height(),px_per_mm)
 	for y in a.get_height():
+		var ink_present: bool = e.ink != "Stencil"
+		var red: bool = e.ink == "Red" or (e.ink == "Split" and y > a.get_height()*.44)
+		if shift_mm != 0. and ink_present:
+			ink_present = absf(y-boundary) <= half_band
+			red = y > boundary
 		for x in a.get_width():
 			var opacity=a.get_pixel(x,y).a
 			var dent=relief.get_pixel(x,y).a
 			if opacity<.002 and dent<.002:continue
 			var p=origin+Vector2i(x,y)
 			if p.x<0 or p.y<0 or p.x>=sheet.get_width() or p.y>=sheet.get_height():continue
-			if e.ink!="Stencil":
-				var red:bool=e.ink=="Red" or (e.ink=="Split" and y>a.get_height()*.44)
+			if ink_present:
 				var ink=Color("#8d2927") if red else Color("#242420")
 				sheet.set_pixelv(p,sheet.get_pixelv(p).lerp(ink,clampf(opacity*e.alpha,0,1)))
-			if e.ink=="Stencil" and dent>.02:
+			if not ink_present and dent>.02:
 				var above=relief.get_pixel(x,maxi(y-1,0)).a
 				var edge=(dent-above)*.09*e.power
 				sheet.set_pixelv(p,sheet.get_pixelv(p).lerp(Color("#5a574f") if edge>=0 else Color.WHITE,absf(edge)))
@@ -569,6 +681,25 @@ func save_file(path:String)->bool:
 		if FileAccess.file_exists(prev):DirAccess.rename_absolute(prev,absolute)
 		return false
 	return true
+
+func store_ribbon_slack(state: Dictionary):
+	if state == data.get("ribbon_slack",{}):return
+	data.ribbon_slack=state
+	ribbon_slack_changed.emit()
+
+func ribbon_summary() -> String:
+	var percent := roundi(float(data.ribbon_pos)/60.)
+	var arrow := "→" if data.direction > 0 else "←"
+	var left := "%d%%" % (100-percent) if data.get("spool_Left",true) else "off"
+	var right := "%d%%" % percent if data.get("spool_Right",true) else "off"
+	var location := str(floori(float(data.ribbon_pos)/3.))
+	var split := " / Split %.1f" % float(data.wear[location+":Split"]) if data.wear.has(location+":Split") else ""
+	var slack := 0.
+	for span in data.get("ribbon_slack",{}).values():slack+=float(span[2])*100.
+	var route := " · Thread %d/4" % int(data.get("ribbon_route",0)) if not data.get("ribbon_threaded",true) else ""
+	return "Reel fill est. L %s %s R %s · Wear B %.1f / R %.1f%s · Slack %.1f mm%s" % [
+		left,arrow,right,float(data.wear.get(location+":Black",0.)),float(data.wear.get(location+":Red",0.)),split,slack,route]
+
 func load_file(path:String)->bool:
 	if not FileAccess.file_exists(path):return false
 	var value=JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -581,6 +712,21 @@ func load_file(path:String)->bool:
 	for page in value.finished_pages:
 		if not valid_finished_page(page):return false
 		if not page.has("machine_id"):page.machine_id="godiva"
+	if machine_profile.id=="hilda":
+		for spool_key in ["spool_Left","spool_Right","ribbon_threaded"]:
+			if not value.has(spool_key): value[spool_key]=true
+			if not value[spool_key] is bool: return false
+		if not value.has("ribbon_route"): value.ribbon_route=4 if value.ribbon_threaded else 0
+		if typeof(value.ribbon_route) not in [TYPE_INT,TYPE_FLOAT] or value.ribbon_route!=int(value.ribbon_route) or value.ribbon_route<0 or value.ribbon_route>4: return false
+		if not value.has("ribbon_from_right"): value.ribbon_from_right=false
+		if not value.ribbon_from_right is bool: return false
+		var source_fitted:bool=value.spool_Right if value.ribbon_from_right else value.spool_Left
+		if not source_fitted or (value.ribbon_route==4 and (not value.spool_Left or not value.spool_Right)): value.ribbon_route=0
+		value.ribbon_threaded=int(value.ribbon_route)==4
+	if machine_profile.id in ["godiva","hilda"]:
+		if not value.has("ribbon_slack"):value.ribbon_slack={}
+		if not RIBBON_SLACK.valid_pack(value.ribbon_slack,5):return false
+		if not value.get("ribbon_threaded",true):value.ribbon_slack={}
 	if not value.has("margin_released"):value.margin_released=false
 	if not value.margin_released is bool:return false
 	if not value.has("touch_regulator"):value.touch_regulator=1
@@ -604,9 +750,12 @@ func load_file(path:String)->bool:
 	# Older saves allowed continuously parked paper rests. Settle to the nearest stop.
 	value.support_lift=roundf(float(value.support_lift))
 	for k in data:
+		if k=="postcard_flex":continue
 		if not value.has(k):return false
 	for k in ["col","half","left","right","spacing","ribbon_pos","direction","seed","volume","touch","alignment","freshness","bail_left","bail_right"]:
 		if typeof(value[k]) not in [TYPE_FLOAT,TYPE_INT]:return false
+	if not is_finite(float(value.ribbon_pos)) or value.ribbon_pos<0. or value.ribbon_pos>6000.:return false
+	if value.direction!=1 and value.direction!=-1:return false
 	for k in ["physical","mechanical","carbon","jammed","locked","bail_up"]:
 		if not value[k] is bool:return false
 	if value.ribbon not in machine_profile.ribbon_modes or not value.wear is Dictionary or not value.tabs is Array:return false
@@ -617,7 +766,10 @@ func load_file(path:String)->bool:
 		if typeof(wear) not in [TYPE_FLOAT,TYPE_INT]:return false
 	if value.paper not in ["Letter","Postcard"] or not valid_events(value.events):return false
 	if not value.sheet_loaded and not value.events.is_empty():return false
-	data=value;pending_ink.clear();margin_held=false;clear_carriage_buttons();last_time=-10000;last_key="";reset_gesture_history();rebuild();return true
+	postcard_registration=Vector2.ZERO
+	data=value;pending_ink.clear();margin_held=false;correcting_space_held=false;clear_carriage_buttons();last_time=-10000;last_key="";reset_gesture_history();rebuild()
+	ribbon_state_restored.emit()
+	return true
 
 func valid_finished_page(page)->bool:
 	if not page is Dictionary or page.get("paper") not in ["Letter","Postcard"]:return false
@@ -645,6 +797,9 @@ func valid_events(events,source_meta=null)->bool:
 			if not e.has(k):return false
 		for k in ["col","half","power","alpha","dx","dy"]:
 			if typeof(e[k]) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(e[k])):return false
+		if e.has("ribbon_shift_mm"):
+			var shift = e.ribbon_shift_mm
+			if typeof(shift) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(shift)) or absf(shift) > 25.0: return false
 		for k in ["miss","jam","shift","carbon"]:
 			if not e[k] is bool:return false
 		if not source_meta.chars.has(e.glyph) or not source_meta.bars.has(e.key):return false

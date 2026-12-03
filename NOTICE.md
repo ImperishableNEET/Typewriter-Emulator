@@ -9,3 +9,5 @@ Project software is [MIT licensed](LICENSE). Original model and recording assets
 - Godot's MIT license and third-party notices apply to the engine. Engine credits are available in Godiva's settings. Preserve the applicable notices when distributing an executable. [Godot license](https://godotengine.org/license/)
 
 Olympia, Hermes and their markings identify the original machines. Fonts installed on the authoring computer are used during authoring. Font binaries are excluded.
+
+Serena uses edited excerpts of secretmojo’s CC0 recording of a working IBM Correcting Selectric II. [Original recording](https://freesound.org/people/secretmojo/sounds/224012/) · [Cuts, provenance and synthesized mechanisms](Source/serena/audio.md)

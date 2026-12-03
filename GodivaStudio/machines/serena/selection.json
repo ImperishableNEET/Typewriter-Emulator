@@ -1,0 +1,560 @@
+{
+  "source": "IBM Adjustment Parts Manual, printed p. 58, Standard U.S. 7XX/8XX. The two Serena substitutions below are inferred.",
+  "cycle_seconds": 0.065,
+  "shift_seconds": 0.075,
+  "timing_basis": "Provisional animation calibration. Fractions of one print cycle, ordered from IBM mechanism theory. No measured owner-machine durations.",
+  "timing": {
+    "select_start": 0.04,
+    "storage_open": 0.22,
+    "select_end": 0.38,
+    "detent_start": 0.38,
+    "tilt_detent_seat": 0.46,
+    "rotate_detent_start": 0.43,
+    "detent_end": 0.53,
+    "rotate_detent_release": 0.65,
+    "tilt_detent_release": 0.69,
+    "rotate_detent_clear": 0.75,
+    "ribbon_start": 0.2,
+    "ribbon_end": 0.48,
+    "rocker_start": 0.47,
+    "contact": 0.59,
+    "rocker_end": 0.73,
+    "escape": 0.7,
+    "escape_end": 0.89,
+    "restore": 0.76
+  },
+  "keys": {
+    "3": [
+      {
+        "glyph": "3",
+        "tilt": 0,
+        "rotate": -4
+      },
+      {
+        "glyph": "#",
+        "tilt": 0,
+        "rotate": -4
+      }
+    ],
+    "7": [
+      {
+        "glyph": "7",
+        "tilt": 0,
+        "rotate": -3
+      },
+      {
+        "glyph": "&",
+        "tilt": 0,
+        "rotate": -3
+      }
+    ],
+    "8": [
+      {
+        "glyph": "8",
+        "tilt": 0,
+        "rotate": -2
+      },
+      {
+        "glyph": "*",
+        "tilt": 0,
+        "rotate": -2
+      }
+    ],
+    "4": [
+      {
+        "glyph": "4",
+        "tilt": 0,
+        "rotate": -1
+      },
+      {
+        "glyph": "$",
+        "tilt": 0,
+        "rotate": -1
+      }
+    ],
+    "z": [
+      {
+        "glyph": "z",
+        "tilt": 0,
+        "rotate": 0
+      },
+      {
+        "glyph": "Z",
+        "tilt": 0,
+        "rotate": 0
+      }
+    ],
+    "2": [
+      {
+        "glyph": "2",
+        "tilt": 0,
+        "rotate": 1
+      },
+      {
+        "glyph": "@",
+        "tilt": 0,
+        "rotate": 1
+      }
+    ],
+    "5": [
+      {
+        "glyph": "5",
+        "tilt": 0,
+        "rotate": 2
+      },
+      {
+        "glyph": "%",
+        "tilt": 0,
+        "rotate": 2
+      }
+    ],
+    "6": [
+      {
+        "glyph": "6",
+        "tilt": 0,
+        "rotate": 3
+      },
+      {
+        "glyph": "¢",
+        "tilt": 0,
+        "rotate": 3
+      }
+    ],
+    "0": [
+      {
+        "glyph": "0",
+        "tilt": 0,
+        "rotate": 4
+      },
+      {
+        "glyph": ")",
+        "tilt": 0,
+        "rotate": 4
+      }
+    ],
+    "9": [
+      {
+        "glyph": "9",
+        "tilt": 0,
+        "rotate": 5
+      },
+      {
+        "glyph": "(",
+        "tilt": 0,
+        "rotate": 5
+      }
+    ],
+    "x": [
+      {
+        "glyph": "x",
+        "tilt": 1,
+        "rotate": -5
+      },
+      {
+        "glyph": "X",
+        "tilt": 1,
+        "rotate": -5
+      }
+    ],
+    "u": [
+      {
+        "glyph": "u",
+        "tilt": 1,
+        "rotate": -4
+      },
+      {
+        "glyph": "U",
+        "tilt": 1,
+        "rotate": -4
+      }
+    ],
+    "d": [
+      {
+        "glyph": "d",
+        "tilt": 1,
+        "rotate": -3
+      },
+      {
+        "glyph": "D",
+        "tilt": 1,
+        "rotate": -3
+      }
+    ],
+    "c": [
+      {
+        "glyph": "c",
+        "tilt": 1,
+        "rotate": -2
+      },
+      {
+        "glyph": "C",
+        "tilt": 1,
+        "rotate": -2
+      }
+    ],
+    "l": [
+      {
+        "glyph": "l",
+        "tilt": 1,
+        "rotate": -1
+      },
+      {
+        "glyph": "L",
+        "tilt": 1,
+        "rotate": -1
+      }
+    ],
+    "t": [
+      {
+        "glyph": "t",
+        "tilt": 1,
+        "rotate": 0
+      },
+      {
+        "glyph": "T",
+        "tilt": 1,
+        "rotate": 0
+      }
+    ],
+    "n": [
+      {
+        "glyph": "n",
+        "tilt": 1,
+        "rotate": 1
+      },
+      {
+        "glyph": "N",
+        "tilt": 1,
+        "rotate": 1
+      }
+    ],
+    "e": [
+      {
+        "glyph": "e",
+        "tilt": 1,
+        "rotate": 2
+      },
+      {
+        "glyph": "E",
+        "tilt": 1,
+        "rotate": 2
+      }
+    ],
+    "k": [
+      {
+        "glyph": "k",
+        "tilt": 1,
+        "rotate": 3
+      },
+      {
+        "glyph": "K",
+        "tilt": 1,
+        "rotate": 3
+      }
+    ],
+    "h": [
+      {
+        "glyph": "h",
+        "tilt": 1,
+        "rotate": 4
+      },
+      {
+        "glyph": "H",
+        "tilt": 1,
+        "rotate": 4
+      }
+    ],
+    "b": [
+      {
+        "glyph": "b",
+        "tilt": 1,
+        "rotate": 5
+      },
+      {
+        "glyph": "B",
+        "tilt": 1,
+        "rotate": 5
+      }
+    ],
+    "m": [
+      {
+        "glyph": "m",
+        "tilt": 2,
+        "rotate": -5
+      },
+      {
+        "glyph": "M",
+        "tilt": 2,
+        "rotate": -5
+      }
+    ],
+    "v": [
+      {
+        "glyph": "v",
+        "tilt": 2,
+        "rotate": -4
+      },
+      {
+        "glyph": "V",
+        "tilt": 2,
+        "rotate": -4
+      }
+    ],
+    "r": [
+      {
+        "glyph": "r",
+        "tilt": 2,
+        "rotate": -3
+      },
+      {
+        "glyph": "R",
+        "tilt": 2,
+        "rotate": -3
+      }
+    ],
+    "a": [
+      {
+        "glyph": "a",
+        "tilt": 2,
+        "rotate": -2
+      },
+      {
+        "glyph": "A",
+        "tilt": 2,
+        "rotate": -2
+      }
+    ],
+    "o": [
+      {
+        "glyph": "o",
+        "tilt": 2,
+        "rotate": -1
+      },
+      {
+        "glyph": "O",
+        "tilt": 2,
+        "rotate": -1
+      }
+    ],
+    ".": [
+      {
+        "glyph": ".",
+        "tilt": 2,
+        "rotate": 1
+      },
+      {
+        "glyph": ".",
+        "tilt": 2,
+        "rotate": 1
+      }
+    ],
+    "'": [
+      {
+        "glyph": "'",
+        "tilt": 2,
+        "rotate": 2
+      },
+      {
+        "glyph": "\"",
+        "tilt": 2,
+        "rotate": 2
+      }
+    ],
+    "i": [
+      {
+        "glyph": "i",
+        "tilt": 2,
+        "rotate": 3
+      },
+      {
+        "glyph": "I",
+        "tilt": 2,
+        "rotate": 3
+      }
+    ],
+    "s": [
+      {
+        "glyph": "s",
+        "tilt": 2,
+        "rotate": 4
+      },
+      {
+        "glyph": "S",
+        "tilt": 2,
+        "rotate": 4
+      }
+    ],
+    "w": [
+      {
+        "glyph": "w",
+        "tilt": 2,
+        "rotate": 5
+      },
+      {
+        "glyph": "W",
+        "tilt": 2,
+        "rotate": 5
+      }
+    ],
+    "g": [
+      {
+        "glyph": "g",
+        "tilt": 3,
+        "rotate": -5
+      },
+      {
+        "glyph": "G",
+        "tilt": 3,
+        "rotate": -5
+      }
+    ],
+    "f": [
+      {
+        "glyph": "f",
+        "tilt": 3,
+        "rotate": -4
+      },
+      {
+        "glyph": "F",
+        "tilt": 3,
+        "rotate": -4
+      }
+    ],
+    ";": [
+      {
+        "glyph": ";",
+        "tilt": 3,
+        "rotate": -3
+      },
+      {
+        "glyph": ":",
+        "tilt": 3,
+        "rotate": -3
+      }
+    ],
+    ",": [
+      {
+        "glyph": ",",
+        "tilt": 3,
+        "rotate": -2
+      },
+      {
+        "glyph": ",",
+        "tilt": 3,
+        "rotate": -2
+      }
+    ],
+    "/": [
+      {
+        "glyph": "/",
+        "tilt": 3,
+        "rotate": -1
+      },
+      {
+        "glyph": "?",
+        "tilt": 3,
+        "rotate": -1
+      }
+    ],
+    "j": [
+      {
+        "glyph": "j",
+        "tilt": 3,
+        "rotate": 0
+      },
+      {
+        "glyph": "J",
+        "tilt": 3,
+        "rotate": 0
+      }
+    ],
+    "=": [
+      {
+        "glyph": "=",
+        "tilt": 3,
+        "rotate": 1
+      },
+      {
+        "glyph": "+",
+        "tilt": 3,
+        "rotate": 1
+      }
+    ],
+    "p": [
+      {
+        "glyph": "p",
+        "tilt": 3,
+        "rotate": 2
+      },
+      {
+        "glyph": "P",
+        "tilt": 3,
+        "rotate": 2
+      }
+    ],
+    "q": [
+      {
+        "glyph": "q",
+        "tilt": 3,
+        "rotate": 3
+      },
+      {
+        "glyph": "Q",
+        "tilt": 3,
+        "rotate": 3
+      }
+    ],
+    "y": [
+      {
+        "glyph": "y",
+        "tilt": 3,
+        "rotate": 4
+      },
+      {
+        "glyph": "Y",
+        "tilt": 3,
+        "rotate": 4
+      }
+    ],
+    "-": [
+      {
+        "glyph": "-",
+        "tilt": 3,
+        "rotate": 5
+      },
+      {
+        "glyph": "_",
+        "tilt": 3,
+        "rotate": 5
+      }
+    ],
+    "1": [
+      {
+        "glyph": "1",
+        "tilt": 0,
+        "rotate": -5
+      },
+      {
+        "glyph": "!",
+        "tilt": 0,
+        "rotate": -5
+      }
+    ],
+    "[": [
+      {
+        "glyph": "½",
+        "tilt": 2,
+        "rotate": 0
+      },
+      {
+        "glyph": "¼",
+        "tilt": 2,
+        "rotate": 0
+      }
+    ]
+  },
+  "assumed_keys": {
+    "1": "First number-row cap and distinct printed digit on owner specimen. Assume 1/! at T0 R-5; shifted output untested.",
+    "[": "Cap immediately right of P shows fractions. Assume ½/¼ at remaining T2 home address; both impressions and exact address untested."
+  }
+}

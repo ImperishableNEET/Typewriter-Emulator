@@ -1,6 +1,6 @@
 # Typewriter Emulator
 
-I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her keys sounded. Those impressions and recordings are what you see and hear when you type on her in this emulator. You can also sit down at Godiva, my French Canadian Hermes 3000. Open either machine’s cover to watch the linkage behind a keystroke.
+I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her keys sounded. Those impressions and recordings are what you see and hear when you type on her in this emulator. You can also sit down at Godiva, my French Canadian Hermes 3000. My third machine, Serena, is a blue IBM Correcting Selectric II. Open her cover and slow down a strike to watch the type element select a character, or backspace and lift an impression with the correction tape.
 
 [Download the Windows release](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/latest) · [MIT code license](LICENSE) · [Model and audio licenses](ASSETS.md)
 
@@ -8,7 +8,7 @@ I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her ke
 
 ## Run
 
-Open `GodivaStudio/project.godot` with Godot **4.4.1** and press **F6** with the desk scene open, or **F5** to run the project. The project includes both runtime models and the imported source assets Godot needs. Initial import builds the local cache. Blender is optional.
+Open `GodivaStudio/project.godot` with Godot **4.4.1** and press **F6** with the desk scene open, or **F5** to run the project. The project includes all three runtime models and the imported source assets Godot needs. Initial import builds the local cache. Blender is optional.
 
 Choose **Machines → Hilda**, then **Open cover** and **Type pangram**. You can type, click a cap, hold Shift for its other face, or open **Key guide**. The **Olympia layout** maps physical computer key positions to Hilda’s photographed caps. Ctrl+Alt+Shift with Q, H, T or P gives ¼, ½, ¾ or ¢. Godiva has her own bindings under **Machine controls**. Each desk keeps its mounted draft. Finished sheets can be read on both.
 
@@ -21,6 +21,12 @@ To register a form between lines, Ctrl-drag Hilda’s left platen knob or drag i
 Use the paper rest control below Hilda’s desk to fold, raise, or extend the graduated support. The mounted sheet follows it as it rises. [Hilda’s revised ivory cover and extended paper rest](docs/Hilda%20paper%20support.png)
 
 On either machine, **Ctrl+.** clears all tab stops, **Ctrl+=** sets a stop at the current column, and **Ctrl+-** clears that stop. Press **Tab** between entries to type aligned columns. You can also click Hilda’s **set** and **clear** keys beside the spacebar and her **TAB** key at the top right. [Hilda’s typed table](docs/Tab%20stop%20proof.png)
+
+## Paper and margins
+
+Drag the free end of the sheet on Hilda or Serena, or load Godiva’s one-roller postcard. Ctrl on release holds a bend. Double-clicking the mounted sheet or selecting **Straighten sheet** reseats it. Godiva’s flying margins and Hilda’s riders use the same carriage travel on a postcard and on letter paper. Serena’s margin stops run across her 13-inch scale at either pitch.
+
+[Compare the paper pulls on Hilda and Serena](docs/paper-contact-review.jpg) · [Simulation roadmap](docs/roadmap.md)
 
 ## Build and verify on Windows
 

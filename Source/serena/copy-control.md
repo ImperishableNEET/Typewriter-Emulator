@@ -1,0 +1,7 @@
+# Serena multiple copy control
+
+IBM's *Selectric Service Manual*, printed p. 156 (PDF p. 158), Figure 6 shows the left carriage lever, transverse shaft, eccentric collar, adjusting plate, spring detent, carriage end plate and platen latch. The text specifies five positions. Moving the lever rearward turns both eccentrics and moves the platen and paper-feed mechanism rearward. Printed p. 159, adjustment 1, locates the eccentric high point at the forward detent. Printed p. 70, Figure 3 puts the independent switch-pitch sector gear on the left end of the copy shaft.
+
+The *Adjustment Parts Manual* cross-references the copy lever as **22-254** in adjustment 229 (printed p. 34). Its platen front-to-rear adjustment 236 references **22-253** and position A (printed p. 35). These numbers identify callouts in the mechanism 22 exploded drawing on printed p. 88, PDF p. 90. They are illustration references. An orderable IBM part number for Serena's specific assembly has not been verified.
+
+The inner rear-left slot takes the copy lever. The case carries the A–E marks and rear paper guide. The grip pivots from front to rear through 28 degrees. With a modeled 2 mm eccentric offset, the carriage travels about 0.94 mm between A and E. Both dimensions are estimates fitted to the modeled slot. The shaft, spring sector, eccentric collars, adjusting faces and end plates approximate the IBM drawing. The simulation represents clearance with platen and paper motion. Serena's actual clearance and detent force have not been measured.

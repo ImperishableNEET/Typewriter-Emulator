@@ -24,9 +24,10 @@ func eligible(m,hit:Dictionary) -> bool:
 	var owner=hit.get("owner")
 	if owner==m.page_stack:return false
 	if owner==m.action_grabs:
-		if label==owner.GUIDE:return true
+		if label==owner.GUIDE:return not m.writer.data.locked
 		return m.writer.data.jammed and owner.paths[label].key in m.key_grabs.jam_keys
 	if owner==m.key_grabs:
+		if m.writer.data.locked and label in owner.SHIFTERS:return false
 		if label.begins_with(owner.SLUG):
 			return m.writer.data.jammed and label.trim_prefix(owner.SLUG) in owner.jam_keys
 		return label in ["Left shift","Right shift","Shift lock","⇄","Touch regulator",owner.RIBBON_LEVER] or label.begins_with("Ribbon index ") or label.begins_with("Ribbon guide ")

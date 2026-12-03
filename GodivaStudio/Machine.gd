@@ -10,7 +10,10 @@ var sheet_pull_side:=0.
 var last_pull_side:=0.
 var last_sheet_pull:=0.
 var paper_in_machine:=true
+var return_cue=preload("res://ReturnGestureCue.gd").new()
 var paper_grabs=preload("res://PaperGrabs.gd").new()
+var postcard_flex=preload("res://PostcardFlex.gd").new()
+var flex_stock: Image
 var hood_grab=preload("res://HoodGrab.gd").new()
 var key_action=preload("res://KeyActionRig.gd").new()
 var action_grabs=preload("res://ActionGrabs.gd").new()
@@ -60,6 +63,8 @@ const OPERATOR_ZOOM=7.95
 const DESK_FOCUS=Vector3(.86,.19,-.04)
 var zoom=OPERATOR_ZOOM
 var cut=false
+var overview_labels=preload("res://machines/MechanismLabels.gd").new()
+var operator_frame: Dictionary = {}
 var motions:Array=[]
 var writer
 var tab_rig=preload("res://TabRig.gd").new()
@@ -113,6 +118,7 @@ var active=true
 func vec(a)->Vector3:return Vector3(a[0],a[1],a[2])
 func setup(w):
 	writer=w;stretch=true;mouse_filter=Control.MOUSE_FILTER_STOP
+	postcard_flex.setup(self)
 	view=SubViewport.new();view.handle_input_locally=false;view.render_target_update_mode=SubViewport.UPDATE_ALWAYS;view.msaa_3d=Viewport.MSAA_2X
 	add_child(view)
 	world=Node3D.new();view.add_child(world)
@@ -190,6 +196,7 @@ func setup(w):
 			shared_shift_tracks[name]=frames
 			shift_tracks.erase(name)
 	ribbon_rig.setup(self,meta.ribbon_rig)
+	writer.ribbon_advanced.connect(feed_ribbon)
 	tab_rig.setup(self)
 	carriage_rig.setup(self)
 	touch_lever.setup(self)
@@ -199,13 +206,38 @@ func setup(w):
 	stock_material.shader.code=PAPER_SHADER
 	stock_material.set_shader_parameter("stock",Color("#f5f0df"))
 	sheet=MeshInstance3D.new();sheet.material_override=stock_material;root.add_child(sheet)
+	overview_labels.camera=camera
+	overview_labels.captions=[
+		["reel_right","Ribbon spool",Vector2(42,-45)],
+		["segment","Typebar segment",Vector2(-108,35)],
+		["platen","Platen",Vector2(-112,-42)],
+		["carriage_control:escape wheel","Escapement",Vector2(58,32)],
+	]
+	for item in overview_labels.captions:
+		var id:String=item[0]
+		if groups.has(id):
+			var mesh:MeshInstance3D=groups[id].get_child(0)
+			var center:=Node3D.new()
+			mesh.add_child(center)
+			center.position=mesh.get_aabb().get_center()
+			overview_labels.parts[id]=center
+	view.add_child(overview_labels)
+	overview_labels.hide()
 	inspection.offset=DESK_FOCUS
 	sync();travel=target_travel;update_camera()
 func setup_grabs(desk):
 	key_action.setup(self)
 	grab_providers=[key_grabs,bail_grabs,paper_grabs,hood_grab,action_grabs,bottom_panels,page_stack]
 	for provider in grab_providers:provider.setup(self,desk)
+	grab_providers.append(ribbon_rig)
+	return_cue.setup(self)
 	inspection.setup(self)
+
+func ribbon_contact_shift_mm()->float:
+	return ribbon_rig.contact_shift_mm()
+
+func feed_ribbon(distance:float):
+	ribbon_rig.feed_ribbon(distance)
 
 func choose_grab(pos:Vector2)->Dictionary:
 	var radius=minf(size.x,size.y)*.038
@@ -224,20 +256,26 @@ func choose_grab(pos:Vector2)->Dictionary:
 			best={"label":label,"distance":distance,"tip":"Hold and drag the carriage","side":side}
 	return best
 
-func finish_grab(cancelled:bool):
+func finish_grab(cancelled:bool,ctrl_released:=false):
 	var old=grab_owner
 	grab_owner=null
-	if old:old.finish(cancelled)
+	if old==paper_grabs:paper_grabs.finish(cancelled,ctrl_released)
+	elif old:old.finish(cancelled)
 	mouse_default_cursor_shape=Control.CURSOR_ARROW
 
 func sync():
 	if not writer:return
 	bottom_panels.update()
 	var d=writer.data
+	if flex_stock != writer.raster:
+		flex_stock = writer.raster
+		postcard_flex.reset()
+		last_stock = ""
 	page_stack.sync()
 	paper_in_machine=d.get("sheet_loaded",true)
 	sheet.visible=paper_in_machine and (page_stack.airborne==null or page_stack.landing_time>=0.)
-	target_travel=((writer.dimensions().x*.5-writer.MARGIN)/writer.PITCH-.5-writer.carriage_column())*.025
+	target_travel=((writer.dimensions().x*.5-writer.MARGIN)/writer.PITCH-.5-writer.carriage_column()-paper_grabs.return_fraction)*.025
+	writer.postcard_registration = postcard_flex.registration() if paper_in_machine and d.paper == "Postcard" else Vector2.ZERO
 	if paper_in_machine and (d.half!=last_half or d.paper!=last_stock or sheet_pull!=last_sheet_pull or sheet_pull_side!=last_pull_side):
 		last_sheet_pull=sheet_pull
 		last_pull_side=sheet_pull_side
@@ -304,8 +342,10 @@ func update_sheet():
 				var x=lerpf(left_x,right_x,float(strip)/STRIPS)
 				var local=(Vector2(x,h)-Vector2(side,0)).rotated(-skew)
 				var section=paper_section(h,x,width)
-				surf.set_uv(Vector2(local.x/page_width+.5,(above-local.y)/page_height))
-				surf.add_vertex(Vector3(x,section.x,section.y))
+				var uv := Vector2(local.x/page_width+.5,(above-local.y)/page_height)
+				var point := Vector3(x,section.x,section.y)
+				surf.set_uv(uv)
+				surf.add_vertex(postcard_flex.deform(uv, point) if writer.data.paper == "Postcard" else point)
 			if row_index>0:
 				for strip in STRIPS:
 					var a=row_index*(STRIPS+1)+strip
@@ -315,22 +355,33 @@ func update_sheet():
 	surf.generate_normals();sheet.mesh=surf.commit()
 func update_camera():
 	inspection.update(self)
+	if cut:overview_labels.queue_redraw()
 
 func frame_machine():
-	inspection.offset=Vector3.ZERO if cut else DESK_FOCUS
-	zoom=3.25 if cut else OPERATOR_ZOOM
+	inspection.offset=Vector3(.40,-.06,.20) if cut else DESK_FOCUS
+	zoom=4.85 if cut else OPERATOR_ZOOM
 	tilt=.54 if cut else .64
 	yaw=.42 if cut else .12
 	update_camera()
 
 func set_cut(value:bool):
+	var leaving := cut and not value
+	if value and not cut:
+		operator_frame={"yaw":yaw,"tilt":tilt,"zoom":zoom,"offset":inspection.offset}
 	cut=value
+	overview_labels.visible=cut
 	bottom_panels.update()
 	for group in writer.meta.hood_groups:
 		if groups.has(group):groups[group].visible=not value
 	if groups.has("shell"):groups["shell"].visible=not value
 	if groups.has("rear_carriage_cover"):groups.rear_carriage_cover.visible=not value
 	frame_machine()
+	if leaving and not operator_frame.is_empty():
+		yaw=operator_frame.yaw
+		tilt=operator_frame.tilt
+		zoom=operator_frame.zoom
+		inspection.offset=operator_frame.offset
+		update_camera()
 func load_actuator_tracks(source:Dictionary)->Dictionary:
 	var tracks={}
 	for name in source:
@@ -383,7 +434,8 @@ func _input(event):
 			get_viewport().set_input_as_handled()
 			return
 		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
-			finish_grab(false)
+			finish_grab(false,event.ctrl_pressed)
+			return_cue.set_hover(choose_grab(event.position).get("label","")=="Carriage return")
 			double_click_reset.finish(self)
 			get_viewport().set_input_as_handled()
 			return
@@ -436,6 +488,9 @@ func update_shift_linkage(dt:float,typed_shift:float,typed_stroke:Dictionary={})
 	if automatic:
 		keys_down.x=typed_shift
 	var targets=Vector3(keys_down.x,keys_down.y,1. if writer.data.locked else 0.)
+	# A lifting finger unloads the catch before the connected basket can rise.
+	if writer.data.locked and key_grabs.holding_shifter() and key_grabs.shift_was_locked:
+		targets.z=1.-key_grabs.latch_clearance*.8
 	if key_grabs.held=="Shift lock":
 		shift_sound_source="Shift lock"
 	elif not is_equal_approx(keys_down.x,keys_down.y):
@@ -444,6 +499,8 @@ func update_shift_linkage(dt:float,typed_shift:float,typed_stroke:Dictionary={})
 		shift_sound_source="Shift lock"
 	# Switching hands while Shift is down keeps the shared shaft against its stop.
 	var depth=move_toward(shared_shift_depth,maxf(targets.x,maxf(targets.y,targets.z)),dt*22.)
+	var hand_driven=key_grabs.holding_shifter() and key_grabs.moved
+	if hand_driven:depth=maxf(targets.x,maxf(targets.y,targets.z))
 	if depth!=shared_shift_depth:
 		shift_excursion=maxf(shift_excursion,depth)
 		if depth>=.94 and not shift_bottom_contact and key_grabs.desk:
@@ -463,7 +520,7 @@ func update_shift_linkage(dt:float,typed_shift:float,typed_stroke:Dictionary={})
 		for name in shared_shift_tracks:
 			var frames=shared_shift_tracks[name]
 			groups[name].transform=frames[0].interpolate_with(frames[1],depth)
-	for i in 3:shift_pose[i]=move_toward(shift_pose[i],targets[i],dt*22.)
+	for i in 3:shift_pose[i]=targets[i] if hand_driven else move_toward(shift_pose[i],targets[i],dt*22.)
 	if shift_pose.is_equal_approx(last_shift_pose):return
 	last_shift_pose=shift_pose
 	for name in shift_tracks:
@@ -540,6 +597,10 @@ func _process(dt):
 	update_margin_linkage(dt)
 	var d=writer.data
 	bail_angle=lerpf(bail_angle,-.74*float(d.bail_lift),1.-exp(-dt*14))
+	if d.paper == "Postcard" and paper_in_machine:
+		if postcard_flex.update(dt):
+			update_sheet()
+		writer.postcard_registration = postcard_flex.registration()
 	return_phase=maxf(0.,return_phase-dt/return_duration)
 	for tag in fittings:
 		if not groups.has(tag):continue
@@ -613,6 +674,7 @@ func _process(dt):
 			lift=maxf(lift,(.13 if d.ribbon=="Red" else (.0775 if d.ribbon=="Split" else .065))*analog_travel)
 			back=maxf(back,.0465*analog_travel)
 	ribbon_rig.update(dt,d,working_stroke)
+	ribbon_rig.ribbon_lift=Vector2(lift,back)
 	for mat in band_materials:
 		mat.set_shader_parameter("lift",lift)
 		mat.set_shader_parameter("back",back)
@@ -625,12 +687,15 @@ func _process(dt):
 	if not grab_providers.is_empty():
 		var trip=0.
 		for key in depths:
-			if key!="^ / "+char(96):trip=maxf(trip,depths[key])
+			if key=="^ / "+char(96):continue
+			var pickup=float(writer.meta.bars.get(key,{}).get("trip_fraction",0.))
+			trip=maxf(trip,clampf(inverse_lerp(pickup,1.,depths[key]),0.,1.))
 		depths["@trip"]=trip
 		key_action.update(depths,shift_offset/.066)
 		key_action.highlight(action_grabs.key if cut and grab_owner==action_grabs else (key_grabs.drive_key() if cut and grab_owner==key_grabs else ""))
 		page_stack.update(dt)
 		paper_grabs.update(dt)
+		return_cue.refresh()
 		bail_grabs.update(dt)
 		hood_grab.update(dt)
 	update_camera()
@@ -706,7 +771,7 @@ func _gui_input(event):
 		return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
 		if grab_owner:
-			finish_grab(false)
+			finish_grab(false,event.ctrl_pressed)
 			accept_event()
 		elif carriage_dragging:
 			finish_carriage_pointer()
@@ -720,8 +785,9 @@ func _gui_input(event):
 		elif carriage_dragging:
 			drag_carriage(event.position)
 			accept_event()
-		elif event.button_mask&MOUSE_BUTTON_MASK_RIGHT:
-			if event.ctrl_pressed:
+		elif event.button_mask & (MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT):
+			return_cue.set_hover(false)
+			if (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE) or event.ctrl_pressed:
 				inspection.pan(self,event.relative)
 			else:
 				yaw-=event.relative.x*.009
@@ -729,7 +795,12 @@ func _gui_input(event):
 				tilt=clampf(tilt+event.relative.y*.008,low,PI*.5)
 			update_camera();accept_event()
 		else:
-			mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND if not choose_grab(event.position).is_empty() else Control.CURSOR_ARROW
+			var hit=choose_grab(event.position)
+			return_cue.set_hover(hit.get("label","")=="Carriage return")
+			mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND if not hit.is_empty() else Control.CURSOR_ARROW
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+		accept_event()
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN] and not grab_owner:
@@ -737,7 +808,13 @@ func _gui_input(event):
 		elif event.button_index==MOUSE_BUTTON_LEFT:
 			if grab_owner:finish_grab(true)
 			var hit=choose_grab(event.position)
-			if double_click_reset.press(self,event,hit):
+			if event.double_click and (hit.is_empty() or hit.label in [paper_grabs.POSTCARD,"Loose sheet"]) and paper_grabs.reseat(event.position):
+				double_click_reset.forget()
+				accept_event()
+				return
+			if hit.get("label","")==paper_grabs.POSTCARD:
+				double_click_reset.forget()
+			elif double_click_reset.press(self,event,hit):
 				accept_event()
 				return
 			if hit.has("side"):

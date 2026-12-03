@@ -1,6 +1,9 @@
 extends Control
 const Writer=preload("res://Writer.gd")
 const MachineProfile=preload("res://machines/MachineProfile.gd")
+const CameraMenu = preload("res://machines/CameraMenu.gd")
+const FREE_VIEW := 0
+const OVERVIEW := 1
 @export var machine_profile:MachineProfile
 const Paper=preload("res://Paper.gd")
 const Publish=preload("res://Publish.gd")
@@ -22,6 +25,7 @@ var right:VBoxContainer
 var status:Label
 var info:Label
 var ribbon_button:OptionButton
+var ribbon_readout:Label
 var page_title:Label
 var viewed_page:=-1
 var stack_action:Button
@@ -33,7 +37,7 @@ var sheet_window
 var pop_sheet_button:Button
 var dock_sheet_button:Button
 var view_button:Button
-var cut_button:Button
+var camera_selector: OptionButton
 var replay_button:Button
 var queue_button:Button
 var settings:Window
@@ -69,6 +73,9 @@ var slider_labels={}
 var margin_left:SpinBox
 var margin_right:SpinBox
 var pending_sheet="Letter"
+const PRACTICE_POSTCARD := "One-roller postcard"
+var flex_readout: Label
+var flex_controls: HFlowContainer
 var toolbar:HBoxContainer
 var font_serif=SystemFont.new()
 var font_ui=SystemFont.new()
@@ -119,10 +126,22 @@ func build_ui():
 	var deck=row(main,18);deck.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	left=VBoxContainer.new();deck.add_child(left);left.size_flags_horizontal=Control.SIZE_EXPAND_FILL;left.size_flags_stretch_ratio=1.6
 	right=VBoxContainer.new();deck.add_child(right);right.size_flags_horizontal=Control.SIZE_EXPAND_FILL;right.size_flags_stretch_ratio=1.
-	var lh=row(left);lbl(lh,"Operator’s view",24,FG,true);space(lh);cut_button=btn(lh,"Cutaway",toggle_cut,"F2 • expose the typebars");replay_button=btn(lh,"Replay strike",replay_last,"F3 • replay the latest strike")
+	var lh=row(left);lbl(lh,"Operator’s view",24,FG,true);space(lh)
+	camera_selector = opt(lh, [], func(index: int): select_camera_view(camera_selector.get_item_id(index)))
+	CameraMenu.populate(camera_selector, FREE_VIEW, OVERVIEW)
+	camera_selector.tooltip_text = "View • expose the mechanism and follow a strike"
+	replay_button=btn(lh,"Replay strike",replay_last,"F3 • replay the latest strike")
 	dock_sheet_button=btn(lh,"Dock sheet",dock_sheet,"Return the separate sheet to the writing room")
 	dock_sheet_button.hide()
 	build_machine_view()
+	ribbon_readout=lbl(left,"",14,SOFT)
+	ribbon_readout.tooltip_text="Wound ribbon on each reel, take-up direction, black and red wear at the type point, and loose ribbon length."
+	flex_controls=HFlowContainer.new()
+	left.add_child(flex_controls)
+	flex_readout=lbl(flex_controls,"",15,SOFT)
+	btn(flex_controls,"Relax bend",func():
+		machine.postcard_flex.relax()
+		changed(),"Release the held bend. Paper that slipped stays registered in its new position.")
 	var ph=row(right);page_title=lbl(ph,"The sheet",24,FG,true);space(ph);view_button=btn(ph,"Enlarge",toggle_focus,"F4 • enlarge the page")
 	pop_sheet_button=btn(ph,"Pop out",toggle_sheet_window,"Open the sheet in a separate, resizable window")
 	paper=Paper.new();paper.clip_contents=true;right.add_child(paper);paper.writer=writer;paper.size_flags_vertical=Control.SIZE_EXPAND_FILL;paper.picked.connect(replay_event)
@@ -143,6 +162,9 @@ func build_ui():
 	btn(toolbar,"↵  Return",func():type_char("\n"));btn(toolbar,"½ line ↑",func():roll_page(-1));btn(toolbar,"½ line ↓",func():roll_page(1))
 	btn(toolbar,"Margin release",tap_margin_release,"\\ or | • pass the margin or clear jammed typebars");space(toolbar);queue_button=btn(toolbar,"Paste & type",paste_or_pause,"Ctrl+V • check the clipboard, then type it")
 	var foot=row(main);status=lbl(foot,"",14,SOFT);space(foot);info=lbl(foot,"",14,ACCENT)
+	writer.ribbon_slack_changed.connect(func():
+		ribbon_readout.text=writer.ribbon_summary()
+		save_tick=.4)
 func build_audio():
 	mechanism_audio.sound_directory=machine_profile.sound_directory
 	add_child(mechanism_audio)
@@ -203,11 +225,21 @@ func build_machine_view():
 	left.add_child(machine)
 	machine.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	machine.setup(writer)
+	writer.ribbon_contact_shift = Callable(machine, "ribbon_contact_shift_mm")
 	machine.operated.connect(physical_click)
 	machine.carriage_changed.connect(changed)
 
+func deposit_stroke(stroke: Dictionary):
+	if writer.data.paper == "Postcard":
+		var x: float = ((float(stroke.col) + .5) * writer.PITCH + writer.MARGIN - writer.dimensions().x * .5) * .025 / writer.PITCH
+		writer.postcard_registration = machine.postcard_flex.registration_at(x)
+	writer.deposit(stroke)
+	if writer.data.paper == "Postcard":
+		writer.postcard_registration = machine.postcard_flex.registration()
+
 func switch_machine(target:String):
-	for index in writer.pending_ink.keys():writer.deposit(writer.data.events[index])
+	machine.release_carriage_controls()
+	for index in writer.pending_ink.keys():deposit_stroke(writer.data.events[index])
 	if preload("res://machines/MachineShelf.gd").switch_to(self,writer,target)!=OK:
 		notice("Could not save the draft or open the selected machine")
 
@@ -242,7 +274,36 @@ func build_dialogs():
 	file_dialog=FileDialog.new();add_child(file_dialog);file_dialog.access=FileDialog.ACCESS_FILESYSTEM;file_dialog.use_native_dialog=true
 	file_dialog.file_selected.connect(file_chosen)
 	prompt=ConfirmationDialog.new();add_child(prompt);prompt.title="Load a fresh sheet";prompt.ok_button_text="Load sheet"
-	prompt.confirmed.connect(func():load_next_sheet(pending_sheet))
+	prompt.confirmed.connect(func():
+		if pending_sheet == PRACTICE_POSTCARD: load_practice_postcard()
+		else: load_next_sheet(pending_sheet))
+
+func load_practice_postcard():
+	if writer.data.sheet_loaded and not writer.data.events.is_empty():
+		if not writer.finish_page(): return
+	load_next_sheet("Postcard")
+	var d: Dictionary=writer.data
+	d.bail_up=false
+	d.bail_lift=0.
+	d.bail_left=.38
+	d.bail_right=.92
+	d.paper_loose=false
+	d.free_platen=false
+	d.support_lift=1.
+	d.half=22.
+	d.platen_half=d.half
+	d.ratchet_half=d.half
+	d.grip_half=d.half
+	writer.move_col(writer.bank_center_column())
+	select_camera_view(FREE_VIEW)
+	machine.sync()
+	machine.inspection.offset=Vector3(machine.target_travel,.51,-.92)
+	machine.zoom=2.25
+	machine.yaw=.08
+	machine.tilt=.30
+	machine.update_camera()
+	changed()
+	notice("One roller grips the card. Drag a corner; Ctrl on release holds the bend.")
 
 func finish_page()->bool:
 	if not writer.finish_page():return false
@@ -447,12 +508,16 @@ func build_settings():
 	var car=settings_flow(paper_page);btn(car,"← Move",func():writer.move_col(writer.data.col-1);changed());btn(car,"Move →",func():writer.move_col(writer.data.col+1);changed());btn(car,"Set tab here",func():operate_tab_key("+"))
 	btn(car,"Clear tab",func():operate_tab_key("−"))
 	var stock=settings_flow(paper_page);btn(stock,"Load letter paper",func():settings.hide();confirm_sheet("Letter"));btn(stock,"Load postcard",func():settings.hide();confirm_sheet("Postcard"))
+	btn(stock,PRACTICE_POSTCARD,func():settings.hide();confirm_sheet(PRACTICE_POSTCARD),"Load a postcard with the left roller gripping and the right roller clear.")
+	btn(stock,"Straighten sheet",func():
+		if machine.paper_grabs.straighten():settings.hide(),
+		"Reseat the mounted sheet at its current line and relax any bend.")
 	toggle_setting(paper_page,"bail_up","Lift the paper bail")
 	toggle_setting(paper_page,"support_lift","Extend the paper supports")
 	slider(paper_page,"bail_left","Left bail roller");slider(paper_page,"bail_right","Right bail roller")
 	lbl(keys_page,"Keyboard & shortcuts",21,FG,true)
 	var speed=settings_flow(keys_page);lbl(speed,"Paste speed");var speed_choice=opt(speed,["4 keys / sec","7 keys / sec","12 keys / sec","18 keys / sec"],func(i):pace=[4.,7.,12.,18.][i]);speed_choice.select(1)
-	var instructions=lbl(keys_page,machine_profile.operator_notes+"\nRight-click during a drag to cancel it. Double-click a control to restore its default, or a caught bar or linkage to free it. Two clicks on a printing key type twice. Right-drag to orbit, Ctrl+right-drag to pan, and scroll to zoom. Hide the floor for underside views. Turn off camera collision to move through the machine.\nChoose a shortcut button below to assign a function key.",15,SOFT)
+	var instructions=lbl(keys_page,machine_profile.operator_notes+"\nRight-click during a drag to cancel it. Double-click a control to restore its default, or a caught bar or linkage to free it. Two clicks on a printing key type twice. Right-drag to orbit, middle-drag or Ctrl+right-drag to pan, and scroll to zoom. Hide the floor for underside views. Turn off camera collision to move through the machine.\nChoose a shortcut button below to assign a function key.",15,SOFT)
 	instructions.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	var shortcuts=settings_flow(keys_page);lbl(shortcuts,"Shortcuts",15,SOFT)
 	for action in shortcut_keys:
@@ -542,7 +607,7 @@ func physical_click(key:String,shifted:bool,hid:=0):
 	match key:
 		"Left shift","Right shift":
 			if writer.data.locked:
-				if key!=machine_profile.keyboard.SHIFT_RELEASE_KEY:return
+				if key not in machine_profile.keyboard.SHIFT_RELEASE_KEYS:return
 				shift_mouse=false;machine.key_latched=false;toggle_shift_lock()
 			else:
 				shift_mouse=not shift_mouse;machine.key_latched=shift_mouse;notice("Shift armed" if shift_mouse else "Shift released")
@@ -673,12 +738,12 @@ func type_char(ch:String,hid:=0,pointer_speed:float=-1.,exact_face:=false):
 		var this_sheet=writer.raster
 		if test_mode or pointer_speed>=0.:
 			if pointer_speed<0.:machine.strike(stroke)
-			if analog or not test_mode:writer.deposit(stroke)
+			if analog or not test_mode:deposit_stroke(stroke)
 			sound_stroke(stroke)
 		else:machine.strike(stroke,false,func():
 			if writer.raster==this_sheet:
 				if analog and not stroke.has("downstroke_speed"):match_downstroke(stroke,hid,pressed_ms)
-				writer.deposit(stroke);sound_stroke(stroke);sync())
+				deposit_stroke(stroke);sound_stroke(stroke);sync())
 	elif service_tag!="":
 		var key_motion=service_tag in ["space","backspace"]
 		if writer.message.is_empty():
@@ -734,7 +799,13 @@ func replay_event(e:Dictionary):
 func replay_last():
 	if viewed_page<0 and not writer.data.events.is_empty():replay_event(writer.data.events.back())
 func toggle_cut():
-	machine.set_cut(not machine.cut);cut_button.text="Close cutaway" if machine.cut else "Cutaway"
+	select_camera_view(FREE_VIEW if machine.cut else OVERVIEW)
+
+func select_camera_view(mode: int):
+	var overview := mode == OVERVIEW
+	if machine.cut != overview:
+		machine.set_cut(overview)
+	camera_selector.select(camera_selector.get_item_index(mode))
 func toggle_sheet_window():
 	if sheet_window and sheet_window.visible:
 		dock_sheet()
@@ -796,6 +867,7 @@ func sync():
 	reading_line.visible=line_title.visible
 	if sheet_window and sheet_window.visible:sheet_window.title="Typewriter Emulator • "+machine_profile.nickname+" — "+page_title.text
 	ribbon_button.select(machine_profile.ribbon_modes.find(d.ribbon))
+	ribbon_readout.text=writer.ribbon_summary()
 	replay_button.disabled=d.events.is_empty() or browsing
 	queue_button.text="Paste & type" if paste_text.is_empty() else (("Resume" if paused else "Pause")+"  ·  "+str(paste_text.length()))
 	if note_time>0:status.text=note
@@ -805,6 +877,11 @@ func sync():
 	else:status.text="Jam • use Margin release" if d.jammed else ("Physical keyboard layout" if d.physical else "Type to write   ·   Click any impression to replay")
 	info.text=("SHIFT LOCK    " if d.locked else "")+("MARGIN RELEASE    " if writer.margin_bypassed() else "")+"Line %s    Column %d    %s"%[str(snappedf(1.+float(d.half)/2.,.01)),int(d.col)+1,d.paper]
 func _process(dt):
+	if flex_controls and writer:
+		flex_controls.visible = writer.data.paper == "Postcard" and writer.data.sheet_loaded
+		if flex_controls.visible:
+			var slip: Vector2 = writer.postcard_registration * 100.
+			flex_readout.text = "Paper at type point   Δx %+.2f mm   Δfeed %+.2f mm" % [slip.x, slip.y]
 	wooting.poll()
 	if wooting_status and wooting_status.text!=wooting.status:wooting_status.text=wooting.status
 	if save_tick>=0:
@@ -843,11 +920,15 @@ func toggle_shift_lock():
 func handle_shift_lock(e:InputEventKey)->bool:
 	var key=e.physical_keycode
 	if e.echo:return false
-	if shift_tap_location!=-1 and e.pressed and e.shift_pressed and not (e.ctrl_pressed or e.alt_pressed or e.meta_pressed) and e.unicode>=32:
-		# The finger still holds the segment up for this stroke after tripping the latch.
-		if writer.data.locked:toggle_shift_lock()
 	if e.pressed:
-		shift_tap_location=e.location if key==KEY_SHIFT and e.location==machine_profile.keyboard.SHIFT_RELEASE_LOCATION and writer.data.locked and not (e.ctrl_pressed or e.alt_pressed or e.meta_pressed) else -1
+		if shift_tap_location!=-1:
+			# Shift can be the first half of a desktop shortcut. Restore the
+			# previous latch before interpreting that chord.
+			if key in [KEY_CTRL,KEY_ALT,KEY_META] and not writer.data.locked:toggle_shift_lock()
+			shift_tap_location=-1
+		if key==KEY_SHIFT and e.location in machine_profile.keyboard.SHIFT_RELEASE_LOCATIONS and writer.data.locked and not (e.ctrl_pressed or e.alt_pressed or e.meta_pressed):
+			shift_tap_location=e.location
+			toggle_shift_lock()
 	if key not in [KEY_CTRL,KEY_SHIFT]:
 		if e.pressed:lock_chord_pending=false
 		return false
@@ -859,7 +940,6 @@ func handle_shift_lock(e:InputEventKey)->bool:
 		return true
 	elif key==KEY_SHIFT and shift_tap_location==e.location:
 		shift_tap_location=-1
-		if writer.data.locked:toggle_shift_lock()
 		return true
 	return false
 
@@ -955,8 +1035,10 @@ func test_operator_keys(physical:bool):
 	shift.keycode=KEY_SHIFT;shift.physical_keycode=KEY_SHIFT
 	for side in [KEY_LOCATION_LEFT,KEY_LOCATION_RIGHT]:
 		writer.data.locked=true
-		shift.location=side;shift.pressed=true;_input(shift);shift.pressed=false;_input(shift)
-		check(writer.data.locked==(side==KEY_LOCATION_RIGHT),"only left Shift releases the latch")
+		shift.location=side;shift.pressed=true;_input(shift)
+		check(not writer.data.locked,"either physical Shift trips the catch on key-down")
+		shift.pressed=false;_input(shift)
+		check(not writer.data.locked,"either physical Shift releases the latch")
 		writer.data.locked=false
 		shift.pressed=true;_input(shift);shift.pressed=false;_input(shift)
 		check(not writer.data.locked,"unlatched Shift tap remains momentary")
@@ -1001,7 +1083,7 @@ func test_operator_keys(physical:bool):
 	writer.data.jammed=true;physical_click("⇄",false)
 	check(not writer.data.jammed and writer.data.col==0,"service key clears a jam without tabbing")
 	writer.data.locked=true;physical_click("Right shift",false)
-	check(writer.data.locked and not shift_mouse,"right Shift leaves the latch engaged")
+	check(not writer.data.locked and not shift_mouse,"right Shift releases the latch")
 	writer.data.locked=true;physical_click("Left shift",false)
 	check(not writer.data.locked and not shift_mouse,"left Shift releases the latch")
 	writer.data.locked=true

@@ -4,8 +4,8 @@ const SHORTCUTS={KEY_C:"ç",KEY_E:"é",KEY_Q:"¼",KEY_H:"½",KEY_P:"¢"}
 const ALIASES={"1":["L",0]}
 const DEAD_FACES=["`","^"]
 const COMPOSE={"à":"`a","è":"`e","ì":"`i","ò":"`o","ù":"`u","â":"^a","ê":"^e","î":"^i","ô":"^o","û":"^u","À":"`A","È":"`E","Ù":"`U","Â":"^A","Ê":"^E","Î":"^I","Ô":"^O","Û":"^U"}
-const SHIFT_RELEASE_LOCATION=KEY_LOCATION_LEFT
-const SHIFT_RELEASE_KEY="Left shift"
+const SHIFT_RELEASE_LOCATIONS=[KEY_LOCATION_LEFT,KEY_LOCATION_RIGHT]
+const SHIFT_RELEASE_KEYS=["Left shift","Right shift"]
 const POSITIONS={
 	KEY_2:'" / 2',KEY_3:"# / 3",KEY_4:"$ / 4",KEY_5:"% / 5",KEY_6:"_ / 6",
 	KEY_7:"& / 7",KEY_8:"' / 8",KEY_9:"( / 9",KEY_0:") / 0",

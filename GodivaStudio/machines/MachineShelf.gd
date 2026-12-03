@@ -4,6 +4,7 @@ const DESKS = {
 	"godiva": ["Godiva · Hermes 3000", "res://Desk.tscn", "res://machines/godiva/Godiva.tres"],
 	"hilda": ["Hilda · Olympia SM9 De Luxe", "res://machines/hilda/HildaDesk.tscn", "res://machines/hilda/Hilda.tres"],
 }
+const SERENA_SCENE := "res://machines/serena/SerenaDesk.tscn"
 
 static func selector(parent:Control, active:String, change:Callable) -> MenuButton:
 	var menu := MenuButton.new()
@@ -15,14 +16,19 @@ static func selector(parent:Control, active:String, change:Callable) -> MenuButt
 	for index in ids.size():
 		menu.get_popup().add_radio_check_item(DESKS[ids[index]][0], index)
 		menu.get_popup().set_item_checked(index, ids[index] == active)
+	var preview_index := ids.size()
+	menu.get_popup().add_radio_check_item("Serena · IBM Correcting Selectric II", preview_index)
+	menu.get_popup().set_item_checked(preview_index, active == "serena")
 	menu.get_popup().id_pressed.connect(func(index):
-		if ids[index] != active: change.call(ids[index]))
+		var target: String = "serena" if index == preview_index else ids[index]
+		if target != active: change.call(target))
 	return menu
 
 static func switch_to(desk:Control, writer, target:String) -> Error:
-	if not DESKS.has(target): return ERR_INVALID_PARAMETER
+	if target != "serena" and not DESKS.has(target): return ERR_INVALID_PARAMETER
 	if not writer.save_file(writer.machine_profile.autosave_path): return ERR_CANT_CREATE
-	return desk.get_tree().change_scene_to_file(DESKS[target][1])
+	var path: String = SERENA_SCENE if target == "serena" else DESKS[target][1]
+	return desk.get_tree().change_scene_to_file(path)
 
 static func page_identity(page:Dictionary) -> String:
 	if page.has("page_id"): return str(page.page_id)

@@ -28,7 +28,7 @@ func _draw():
 	draw_rect(Rect2(rect.position+Vector2(4,5),rect.size),Color("#192c24"))
 	draw_texture_rect(archived if archived else (writer.carbon_texture if carbon else writer.texture),rect,false)
 	if archived:return
-	var cell=Vector2(writer.MARGIN+(writer.data.col+.5)*writer.PITCH,writer.BASE+writer.data.half*writer.LEADING*.5+4)
+	var cell=Vector2(writer.MARGIN+(writer.strike_column()+.5)*writer.PITCH,writer.BASE+writer.data.half*writer.LEADING*.5+4)
 	var p=rect.position+preload("res://PaperGrabs.gd").material_pixel(writer,cell)*sc
 	draw_line(p-Vector2(writer.PITCH*.42*sc,0),p+Vector2(writer.PITCH*.42*sc,0),Color("#ac5636"),2)
 func _gui_input(e):

@@ -33,6 +33,9 @@ func click_cap(desk, key:String, upper:bool):
 	click.shift_pressed = upper
 	click.position = desk.machine.camera.unproject_position(center) * desk.machine.size / Vector2(desk.machine.view.size)
 	desk.machine._gui_input(click)
+	click = click.duplicate()
+	click.pressed = false
+	desk.machine._gui_input(click)
 
 func keyboard(code:int, shifted:=false, unicode:=0, shortcut:=false):
 	var e := InputEventKey.new()
@@ -62,6 +65,11 @@ func run():
 	var inspected := {}
 	var faces := {}
 	var count := 0
+	for row in ROWS:
+		for label in row[1]:
+			var cap: MeshInstance3D = desk.machine.cap_for_key(label)
+			var material := cap.get_active_material(0) as StandardMaterial3D if cap else null
+			check(material != null and material.albedo_texture != null, "The legend is printed onto cap " + label)
 	for row in ROWS:
 		for side in 2:
 			writer.data.ribbon="Red"

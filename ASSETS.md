@@ -10,7 +10,7 @@ ImperishableNEET licenses the project's original contributions to the following 
 | --- | --- |
 | Godiva’s model, materials and mechanism data | `GodivaStudio/assets/machine.bin` and `machine.json` |
 | Hilda’s model and machine-specific geometric and character data | `GodivaStudio/machines/hilda/Hilda.glb`, `manifest.json` and `part_names.json`; Hilda’s supplied model design as reconstructed by the Blender builder |
-| Both machines’ optical and contact textures | `strikes.png` and `pressure.png` in each machine’s asset directory |
+| Godiva and Hilda’s optical and contact textures | `strikes.png` and `pressure.png` in each machine’s asset directory |
 | Original icon and rendered specimen images | `GodivaStudio/assets/typewriter.svg`, `typewriter.ico`, rendered impressions in fixtures, and the PNG proof images in `docs/` |
 | Hilda’s edited recordings | All WAV files under `GodivaStudio/machines/hilda/audio/` and `docs/Recorded strokes.mp3` |
 | Original synthesized Godiva mechanism audio | The project-generated linkage sounds in `GodivaStudio/assets/sounds/`, including synthesized backspace, jam, miss and tab sounds and their tempo variants |
@@ -22,3 +22,7 @@ For attribution, credit **ImperishableNEET / Typewriter Emulator**, link to the 
 The third-party Godiva recordings credited in [NOTICE.md](NOTICE.md) retain [CC0 1.0](LICENSES/CC0-1.0.txt). These include the recorded typebar, bell, spacebar, carriage return, platen and Shift takes. The project offers its own edits to those CC0 takes under CC0 as well, including trims, gain adjustments and tempo variants. The source catalog and recordists are listed in the notice.
 
 The Creative Commons grants apply only to rights held by the respective licensors. Manufacturer names, badges and trademarks remain with their respective owners. Private reference photographs and videos are outside the published asset set.
+
+## Serena
+
+The original Serena reconstruction, key geometry, animations and photographed impressions are CC BY 4.0. The edited field recordings in the Serena audio folder retain CC0. The inferred impressions use the IBM Prestige Elite specimen as a reference. IBM marks and historical artwork retain their respective rights. [Recording credits](Source/serena/audio.md) · [Prestige Elite specimen](https://www.selectric.org/selectric/fonts/prestigeelite.gif)

@@ -17,8 +17,8 @@ const POSITIONS := {
 const DEAD_FACES := []
 const COMPOSE := {}
 # The Hilda desk supports momentary Shift. Lock release awaits observation.
-const SHIFT_RELEASE_LOCATION := -1
-const SHIFT_RELEASE_KEY := ""
+const SHIFT_RELEASE_LOCATIONS := []
+const SHIFT_RELEASE_KEYS := []
 
 static func physical_pair(key:int) -> String:
 	if key >= KEY_A and key <= KEY_Z: return String.chr(key)

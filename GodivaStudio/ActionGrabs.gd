@@ -113,7 +113,7 @@ func begin(label:String,pos:Vector2,shifted:bool):
 	depth=initial
 	start=pos
 	grab_fraction=fractions.get(label,1.)
-	contact=initial>=m.key_grabs.STRIKE_DEPTH
+	contact=initial>=m.key_grabs.PRINT_DEPTH
 	returning=false
 	shifted_input=shifted
 	m.key_grabs.depth=initial
@@ -146,7 +146,7 @@ func drag(pos:Vector2):
 	m.key_grabs.depth=depth
 	m.key_grabs.sample_depth()
 	if depth<=.04:contact=false
-	if depth>=m.key_grabs.STRIKE_DEPTH and not contact:
+	if depth>=m.key_grabs.PRINT_DEPTH and not contact:
 		contact=true
 		m.key_grabs.pointer_strength=m.key_grabs.measured_strength()
 		m.operated.emit(key,shifted_input)

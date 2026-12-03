@@ -53,14 +53,17 @@ func bind_machine(host):
 	machine.world.add_child(listener)
 	listener.make_current()
 	for i in 12:
-		var voice=AudioStreamPlayer3D.new()
-		voice.attenuation_model=AudioStreamPlayer3D.ATTENUATION_DISABLED
-		voice.attenuation_filter_cutoff_hz=20500
-		voice.max_db=3.
-		machine.world.add_child(voice)
-		voices.append(voice)
+		voices.append(make_voice())
 	reserved={"bell":voices[10],"return":voices[11],"return_short":voices[11]}
 	update_listener()
+
+func make_voice() -> AudioStreamPlayer3D:
+	var voice := AudioStreamPlayer3D.new()
+	voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+	voice.attenuation_filter_cutoff_hz = 20500
+	voice.max_db = 3.0
+	machine.world.add_child(voice)
+	return voice
 
 func update_listener():
 	var camera:Camera3D=machine.camera
@@ -111,12 +114,17 @@ func mix_voice(voice:AudioStreamPlayer3D):
 	var total=master_gain*group_gain*float(voice.get_meta("gain"))*perspective
 	voice.volume_db=linear_to_db(total) if total>.00001 else -100.
 
-func play_action(tag:String,volume:float,power:float,take:=-1,tempo:="normal",trim_db:=0.,source_key:String=""):
-	if not bank.has(tag) or volume<=.001 or power<=0. or not is_instance_valid(listener):return
+func output_voice(tag: String) -> AudioStreamPlayer3D:
 	var voice:AudioStreamPlayer3D=reserved.get(tag)
 	if voice==null:
 		voice=voices[cursor]
 		cursor=(cursor+1)%10
+	return voice
+
+func play_action(tag:String,volume:float,power:float,take:=-1,tempo:="normal",trim_db:=0.,source_key:String=""):
+	if not bank.has(tag) or volume<=.001 or power<=0. or not is_instance_valid(listener):return
+	var voice := output_voice(tag)
+	if not is_instance_valid(voice):return
 	if take<0 or take>=bank[tag].size():take=select_take(tag)
 	var sample:AudioStream=bank[tag][take]
 	voice.stream=tempo_bank[sample].get(tempo,sample)

@@ -1,8 +1,16 @@
 extends RefCounted
-static func pdf(path:String,img:Image,postcard:bool)->bool:
-	var f=FileAccess.open(path,FileAccess.WRITE)
+static func pdf(path:String,img:Image,postcard:bool,landscape:bool=false)->bool:
+	if img==null or img.is_empty():return false
+	var jpg=img.save_jpg_to_buffer(.96)
+	if jpg.is_empty():return false
+	var target=ProjectSettings.globalize_path(path)
+	var pending=target+".tmp"
+	var f=FileAccess.open(pending,FileAccess.WRITE)
 	if not f:return false
-	var jpg=img.save_jpg_to_buffer(.96);var w=432 if postcard else 612;var h=288 if postcard else 792
+	var w=432 if postcard else 612;var h=288 if postcard else 792
+	if landscape and not postcard:
+		w=792
+		h=612
 	var offsets=[0];f.store_string("%PDF-1.4\n")
 	var stream="q\n%d 0 0 %d 0 0 cm\n/Sheet Do\nQ\n"%[w,h]
 	var bodies=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Count 1 /Kids [3 0 R] >>","<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /XObject << /Sheet 4 0 R >> >> /Contents 5 0 R >>"%[w,h],"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>"%[img.get_width(),img.get_height(),jpg.size()],"<< /Length %d >>\nstream\n%sendstream"%[stream.length(),stream]]
@@ -12,7 +20,13 @@ static func pdf(path:String,img:Image,postcard:bool)->bool:
 		f.store_string("endobj\n")
 	var table=f.get_position();f.store_string("xref\n0 6\n0000000000 65535 f \n")
 	for i in range(1,6):f.store_string("%010d 00000 n \n"%offsets[i])
-	f.store_string("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"%table);f.close();return true
+	f.store_string("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"%table)
+	f.flush()
+	var error=f.get_error()
+	f.close()
+	if error==OK:error=DirAccess.rename_absolute(pending,target)
+	if error!=OK:DirAccess.remove_absolute(pending)
+	return error==OK
 static func gif(path:String,frames:Array)->bool:
 	if frames.is_empty():return false
 	var f=FileAccess.open(path,FileAccess.WRITE)

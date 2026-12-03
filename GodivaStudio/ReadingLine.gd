@@ -23,7 +23,7 @@ func _draw():
 	draw_rect(Rect2(Vector2.ZERO,size),Color("#efe9d7"))
 	var scale_factor=1.8
 	var width=size.x/scale_factor
-	var center=Vector2(writer.MARGIN+(d.col+.5)*writer.PITCH,writer.BASE+float(d.half)*writer.LEADING*.5-4)
+	var center=Vector2(writer.MARGIN+(writer.strike_column()+.5)*writer.PITCH,writer.BASE+float(d.half)*writer.LEADING*.5-4)
 	center=preload("res://PaperGrabs.gd").material_pixel(writer,center)
 	var x=clampf(center.x-width*.68,0,maxf(0,tex.get_width()-width))
 	var height=size.y/scale_factor;var y=clampf(center.y-height*.52,0,maxf(0,tex.get_height()-height))

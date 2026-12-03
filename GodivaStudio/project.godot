@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Typewriter Emulator"
-config/description="Operate Godiva, a Hermes 3000, and Hilda, an Olympia SM9 De Luxe."
+config/description="Operate Godiva (Hermes 3000), Hilda (Olympia SM9 De Luxe) and Serena (IBM Correcting Selectric II)."
 run/main_scene="res://Desk.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godiva Writing Room"

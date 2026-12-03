@@ -2,14 +2,25 @@ extends SubViewportContainer
 ## Operator viewport for Hilda's articulated GLB. Writer owns the strike and
 ## sheet state. The escapement steps after the slug touches the ribbon.
 signal key_pressed(shifted: bool)
-signal printing_key_pressed(key: String, shifted: bool)
+signal printing_key_pressed(key: String, shifted: bool, strength: float)
+signal cover_changed(open: bool)
 signal carriage_control_requested(control: String, value: float)
+signal escapement_phase_changed(phase: String)
+signal carriage_controls_changed
 
 const PLATEN_CENTER := Vector3(0, 1.12, -1.03)
 const PAPER_RADIUS := 0.122
 const COLUMN_PITCH := 0.0254
 const CONTACT_PHASE := 0.46
 const CAMERA_TARGET := Vector3(0.32, 0.99, -0.12)
+const PAPER_BAIL := "Paper bail"
+const BAIL_ROLLERS := {"Left bail roller": "bail_left", "Right bail roller": "bail_right"}
+const BAIL_PIVOT := &"HildaPaperBail"
+const BAIL_SWING := -50.0 * PI / 180.0
+const BAIL_RAIL := Vector2(-1.29, 1.29)
+const BAIL_ROLLER_WIDTH := 0.18
+const MOUNTED_POSTCARD := "Mounted postcard"
+const INSTALLED_RIBBON := "Installed ribbon"
 const PAPER_SHADER := """
 shader_type spatial;
 render_mode cull_disabled, specular_disabled;
@@ -23,16 +34,34 @@ void fragment() {
 """
 const PIVOTS := [&"HildaCarriage", &"HildaRibbonCover", &"HildaShiftBasket",
 	&"HildaLeftShift", &"HildaRightShift", &"HildaPlatenRoll", &"HildaReturnLever",
-	&"HildaLineSpacingSelector", &"HildaPaperSupport", &"HildaPaperSupportSlide"]
+	&"HildaLineSpacingSelector", &"HildaPaperSupport", &"HildaPaperSupportSlide",
+	&"HildaCarriageRelease", &"HildaMarginRelease", &"HildaShiftLock", &"HildaTabClearAll",
+	BAIL_PIVOT, &"HildaBailRollerLeft", &"HildaBailRollerRight",
+	&"HildaMarginStopLeft", &"HildaMarginStopRight", &"HildaMarginClaspLeft", &"HildaMarginClaspRight"]
 const SERVICE_HANDLES := {
 	"Left knob":"HildaPlatenKnobLeft", "Right knob":"HildaPlatenKnobRight",
-	"Return":"HildaReturnGrip", "Spacing":"HildaLineSpacingHandle"}
+	"Return":"HildaReturnGrip", "Spacing":"HildaLineSpacingHandle",
+	"Carriage release":"Formed right carriage release thumbpiece", "Margin release":"Key 2-01",
+	"Margin left":"HildaMarginStopLeft", "Margin right":"HildaMarginStopRight",
+	"Shift left":"Key 4-01", "Shift right":"Key 4-12", "Shift Lock":"Key 3-01",
+	"Clear all tabs":"Right-end tabulator clearance paddle",
+	PAPER_BAIL:"HildaBailRod", "Left bail roller":"HildaBailRollerLeft", "Right bail roller":"HildaBailRollerRight"}
 const TAB_PARTS := {
-	"tab": ["Key 1-13", "Key 1-13 legend 0", "Key 1-13 stem", "Key 1-13 lever"],
-	"tab_clear": ["Tab clear", "Tabulator clear legend"],
-	"tab_set": ["Tab set", "Tabulator set legend"]}
+	"tab": ["Key 1-13", "Key 1-13 stem", "Key 1-13 lever"],
+	"tab_clear": ["Tab clear"],
+	"tab_set": ["Tab set"]}
+const BACKSPACE_PARTS := ["Key 2-13", "Key 2-13 stem", "Key 2-13 lever"]
+const BACKSPACE_TRAIN := [&"HildaBackspaceCrank", &"HildaBackspaceWire", &"HildaBackspaceTransfer", &"HildaBackspacePull", &"HildaBackspaceDog"]
+var backspace_view := false
+var overview_labels := preload("res://machines/MechanismLabels.gd").new()
+var backspace_detail := SubViewport.new()
+var backspace_inset := TextureRect.new()
+var backspace_origin := 0.0
+var backspace_target := 0.0
 const RETURN_SWING := 0.43
 const SELECTOR_STEP := 0.16
+const PointerStroke := preload("res://machines/PointerStroke.gd")
+const COVER_HANDLE := "Ribbon cover"
 
 var writer
 var view := SubViewport.new()
@@ -46,8 +75,19 @@ var caps: Dictionary = {}
 var actions: Dictionary = {}
 var linkage = preload("res://machines/hilda/HildaLinkage.gd").new()
 var posed_key := ""
+const ESCAPE_PARTS := [&"HildaUniversalBar", &"HildaHoldingDog", &"HildaReceivingDog",
+	&"HildaEscapeWheel", &"HildaCarriageRack", &"HildaDrawDrum", &"HildaDrawband"]
+var correcting_space := 0.0
+var escape_phase := "Holding dog"
 var spacebar: MeshInstance3D
 var spacebar_rest := Transform3D.IDENTITY
+const RIBBON_PARTS := {"Left spool":"HildaSpoolLeft", "Right spool":"HildaSpoolRight",
+	"Left reverse":"HildaRibbonReverseLeft", "Right reverse":"HildaRibbonReverseRight", "Ribbon selector":"HildaColorLever"}
+const RIBBON_MODES := ["Black", "Stencil", "Red"]
+var ribbon_parts := {}
+var spool_grab_path := PackedVector2Array()
+var spool_grab_fraction := 0.0
+var ribbon_route = preload("res://machines/hilda/HildaRibbonRoute.gd").new()
 var ribbon_runs: Array[Dictionary] = []
 var ribbon_forks: Array[Dictionary] = []
 var sheet := MeshInstance3D.new()
@@ -58,6 +98,12 @@ var queue: Array[Dictionary] = []
 var elapsed := 0.0
 var cover_open := false
 var cover_depth := 0.0
+var hand_paper = preload("res://machines/hilda/HildaPaperHandling.gd").new()
+var postcard_flex = preload("res://machines/hilda/HildaPostcardFlex.gd").new()
+var postcard_pointer = preload("res://machines/hilda/HildaPostcardPointer.gd").new()
+var postcard_raster: Image
+var suppress_grab_orbit := false
+var ribbon_pull = preload("res://machines/hilda/HildaRibbonPull.gd").new()
 var support_setting := 0
 var support_travel := 0.0
 var cover_hinge := Vector3.ZERO
@@ -68,8 +114,13 @@ var elevation := 0.48
 var distance := 7.45
 var rear_view := false
 var carriage_view := false
+var linkage_view := false
+var escapement_view := false
+var escape_labels := preload("res://machines/MechanismLabels.gd").new()
 var rear_fill:DirectionalLight3D
 var orbiting := false
+var panning := false
+var camera_pan := Vector3.ZERO
 var handle_grab := ""
 var registration_pulled := false
 var pull_axis := Vector2.ZERO
@@ -91,6 +142,25 @@ var tab_pivots: Dictionary = {}
 var tab_held := ""
 var tab_playing := ""
 var tab_depth := 0.0
+var carriage_release_key := false
+var margin_release_key := false
+var carriage_grab_column := 0.0
+var margin_grab_column := 0.0
+var carriage_grab_bypass := false
+var margin_preview := 0.0
+var bail_grab_value := 0.0
+var bail_grab_raster: Image
+var bail_grab_path := PackedVector2Array()
+var print_grab := PointerStroke.new()
+var grabbed_key := ""
+var lodged_depths := {}
+var caught_origin := 0.0
+var grabbed_shift := false
+var action_meshes: Dictionary = {}
+var action_path := PackedVector2Array()
+var pick_barriers: Array[MeshInstance3D] = []
+var cover_grab_depth := 0.0
+var suppress_orbit := false
 
 func setup(w) -> void:
 	writer = w
@@ -113,6 +183,10 @@ func setup(w) -> void:
 	world.add_child(surroundings)
 	_light(Vector3(-3, 5, 4), 0.19, Color("#fff4e5"), true)
 	rear_fill = _light(Vector3(2, 2, -4), 0.075, Color("#f2eee6"), false)
+	var bench_light := _light(Vector3(1.5, 2.2, 3.5), 0.90, Color("#fff6e5"), false)
+	bench_light.layers = 6
+	var overview_light := _light(Vector3(2.5, 2.1, 3), 0.33, Color("#fff4e5"), false)
+	overview_light.layers = 8
 	world.add_child(camera)
 	camera.current = true
 	camera.fov = 35
@@ -124,16 +198,37 @@ func setup(w) -> void:
 		return
 	model = scene.instantiate() as Node3D
 	world.add_child(model)
-	for label in PIVOTS:
+	escape_labels.camera = camera
+	escape_labels.captions = [
+		["HildaEscapeWheel", "Escapement wheel", Vector2(30, -70)],
+		["HildaHoldingDog", "Holding dog", Vector2(30, 40)],
+		["HildaReceivingDog", "Receiving dog", Vector2(-120, 38)],
+	]
+	for id in ["HildaEscapeWheel", "HildaHoldingDog", "HildaReceivingDog", "HildaUniversalBar",
+			"HildaDogBracket", "HildaSpaceTrip", "HildaCarriageRack", "HildaDrawband", "HildaDrawDrum"]:
+		var part := model.find_child(id, true, false)
+		if part:
+			escape_labels.parts[id] = part
+			for mesh in part.find_children("*", "MeshInstance3D", true, false):
+				mesh.set_layer_mask_value(2, true)
+	view.add_child(escape_labels)
+	escape_labels.hide()
+	for label in PIVOTS + BACKSPACE_TRAIN + ESCAPE_PARTS + [&"HildaDogBracket", &"HildaSpaceTrip"]:
 		var node := model.find_child(label, true, false) as Node3D
 		if node:
 			pivots[label] = node
 			rest[label] = node.transform
 	_register_printing_keys()
 	_register_tab_controls()
+	for id in BACKSPACE_TRAIN + [&"HildaEscapeWheel", &"HildaCarriageRack", &"HildaDogBracket", &"HildaHoldingDog", &"HildaReceivingDog"]:
+		for mesh in pivots[id].find_children("*", "MeshInstance3D", true, false):
+			mesh.set_layer_mask_value(3, true)
+	for mesh in tab_pivots["backspace"].find_children("*", "MeshInstance3D", true, false):
+		mesh.set_layer_mask_value(3, true)
+	_setup_backspace_detail()
 	for label in SERVICE_HANDLES:
 		var handle := model.find_child(SERVICE_HANDLES[label], true, false) as Node3D
-		if handle:
+		if handle and (not _is_bail_handle(label) or pivots.has(BAIL_PIVOT)):
 			var meshes := handle.find_children("*", "MeshInstance3D", true, false)
 			if handle is MeshInstance3D: meshes.push_front(handle)
 			control_meshes[label] = meshes
@@ -151,14 +246,35 @@ func setup(w) -> void:
 	var cover: Node3D = pivots.get(&"HildaRibbonCover")
 	if cover:
 		cover_hinge = _rear_cover_hinge(cover)
-	for web in model.find_children("Ribbon web*", "MeshInstance3D", true, false):
-		var box: AABB = web.transform * web.get_aabb()
-		var side := signf(box.get_center().x)
-		var edge := box.end.x if side > 0 else box.position.x
-		ribbon_runs.append({"web":web, "home":web.transform, "side":side,
-			"anchor":Vector3(edge, box.get_center().y, box.get_center().z)})
+		var cover_surfaces := cover.find_children("*", "MeshInstance3D", true, false)
+		if cover is MeshInstance3D:
+			cover_surfaces.push_front(cover)
+		control_meshes[COVER_HANDLE] = cover_surfaces
+		for surface: MeshInstance3D in cover_surfaces:
+			handle_faces[surface] = surface.mesh.get_faces()
+	for label in RIBBON_PARTS:
+		var part := model.find_child(RIBBON_PARTS[label], true, false) as Node3D
+		ribbon_parts[label] = {"part":part, "home":part.position}
+		var surfaces := part.find_children("*", "MeshInstance3D", true, false)
+		control_meshes[label] = surfaces
+		for surface: MeshInstance3D in surfaces:
+			handle_faces[surface] = surface.mesh.get_faces()
+			control_meshes[COVER_HANDLE].erase(surface)
+	for web: MeshInstance3D in model.find_children("Ribbon web*", "MeshInstance3D", true, false):
+		var source := web.get_active_material(0) as StandardMaterial3D
+		var fabric := StandardMaterial3D.new()
+		fabric.albedo_color = source.albedo_color
+		fabric.roughness = .83
+		fabric.cull_mode = BaseMaterial3D.CULL_DISABLED
+		web.material_override = fabric
+		ribbon_runs.append({"web":web})
+	control_meshes["Ribbon vibrator"] = []
 	for fork in model.find_children("Ribbon fork*", "MeshInstance3D", true, false):
+		control_meshes["Ribbon vibrator"].append(fork)
+		handle_faces[fork] = fork.mesh.get_faces()
 		ribbon_forks.append({"fork":fork, "home":fork.position})
+	ribbon_route.setup(self)
+	ribbon_pull.setup(self)
 	var carriage: Node3D = pivots.get(&"HildaCarriage", model)
 	carriage.add_child(sheet)
 	# The sheet's mounting points use model coordinates even if the imported
@@ -168,8 +284,73 @@ func setup(w) -> void:
 	shader.code = PAPER_SHADER
 	sheet_material.shader = shader
 	sheet.material_override = sheet_material
+	hand_paper.setup(self)
+	postcard_flex.setup(self)
+	for pattern in ["*lower casting", "Lower keyboard well", "Removable central rear casting",
+			"Rear casting side seam*", "Notched ivory carriage rear"]:
+		for surface: MeshInstance3D in model.find_children(pattern, "MeshInstance3D", true, false):
+			pick_barriers.append(surface)
+			handle_faces[surface] = surface.mesh.get_faces()
+	var cover_shells: Array = pivots[&"HildaRibbonCover"].find_children("*", "MeshInstance3D", true, false)
+	for surface in model.find_children("*", "MeshInstance3D", true, false):
+		if surface != sheet and surface not in cover_shells and surface not in pick_barriers:
+			surface.set_layer_mask_value(4, true)
+	overview_labels.camera = camera
+	overview_labels.parts = pivots
+	overview_labels.captions = [
+		["HildaUniversalBar", "Universal bar", Vector2(-110, 40)],
+		["HildaDrawDrum", "Spring drum", Vector2(-70, 35)],
+		["HildaEscapeWheel", "Escapement", Vector2(45, -44)],
+		["HildaPlatenRoll", "Platen", Vector2(-64, -50)],
+	]
+	view.add_child(overview_labels)
+	overview_labels.hide()
 	_pose_support()
+	_backspace_pose(0, 0, false)
 	sync()
+
+func _spool_point(label: String, fraction: float) -> Vector3:
+	var home: Vector3 = ribbon_parts[label].home
+	var bench := Vector3(signf(home.x) * 2.04, 0.055, 0.05)
+	return home.lerp(bench,fraction) + Vector3.UP * sin(PI*fraction)*0.55
+
+func _sync_ribbon() -> void:
+	if ribbon_parts.is_empty(): return
+	ribbon_pull.sync_route()
+	var fraction := clampf(float(writer.data.ribbon_pos) / 6000.0, 0.0, 1.0)
+	for hand in ["Left", "Right"]:
+		var side := -1.0 if hand == "Left" else 1.0
+		var spool: Dictionary = ribbon_parts[hand + " spool"]
+		var seated: bool = writer.data.get("spool_" + hand, true)
+		if handle_grab != hand + " spool" or not grab_moved:
+			spool.part.position = _spool_point(hand + " spool", 0.0 if seated else 1.0)
+		var fullness := fraction if side > 0 else 1.0 - fraction
+		var radius := sqrt(lerpf(0.08 * 0.08, 0.24 * 0.24, fullness))
+		spool.part.rotation.y = side * (radius - 0.18) * 14500.0
+		for band: MeshInstance3D in spool.part.get_children():
+			if not str(band.name).begins_with("Ribbon reel"): continue
+			if band.get_aabb().size.y > 0.05:
+				band.scale = Vector3(radius / 0.19, 1, radius / 0.19)
+		if side < 0.: ribbon_pull.windings.x = radius - .19
+		else: ribbon_pull.windings.y = radius - .19
+		var lever: Dictionary = ribbon_parts[hand + " reverse"]
+		lever.part.rotation.z = side * (0.11 if writer.data.direction == side else -0.11)
+	ribbon_route.draw()
+	ribbon_pull.draw()
+	var selector: Dictionary = ribbon_parts["Ribbon selector"]
+	selector.part.position = selector.home + Vector3(0,-0.028,0.075) * RIBBON_MODES.find(writer.data.ribbon)
+
+func _operate_ribbon(label: String, reverse: bool) -> void:
+	if label == "Ribbon selector":
+		var detent := RIBBON_MODES.find(writer.data.ribbon)
+		writer.data.ribbon = RIBBON_MODES[posmod(detent + (-1 if reverse else 1), 3)]
+	elif label.ends_with("spool"):
+		var key := "spool_" + label.get_slice(" ", 0)
+		ribbon_route.seat(label,not writer.data.get(key, true))
+	else:
+		writer.data.direction = -1 if label == "Left reverse" else 1
+	_sync_ribbon()
+	carriage_controls_changed.emit()
 
 func set_paper_support(setting: int) -> void:
 	support_setting = clampi(setting, 0, 2)
@@ -204,6 +385,19 @@ func _register_printing_keys() -> void:
 		for pivot in actions[label]:
 			pivots[pivot] = nodes[pivot]
 			rest[pivot] = nodes[pivot].transform
+		var exposed: Array[MeshInstance3D] = []
+		for surface in (nodes[bar] as Node3D).find_children("*", "MeshInstance3D", true, false):
+			if not str(surface.name).contains("typeface"):
+				exposed.append(surface)
+		for surface in (nodes[link] as Node3D).find_children("*", "MeshInstance3D", true, false):
+			exposed.append(surface)
+		for suffix in ["KeyWire", "BarWire"]:
+			var wire = nodes.get(StringName(prefix + suffix)) as MeshInstance3D
+			if wire:
+				exposed.append(wire)
+		action_meshes["Action " + str(label)] = exposed
+		for surface: MeshInstance3D in exposed:
+			handle_faces[surface] = surface.mesh.get_faces()
 		# Keep the first-action fixture's H cap at index zero.
 		if label == "H": key_meshes.push_front(cap)
 		else: key_meshes.append(cap)
@@ -211,11 +405,45 @@ func _register_printing_keys() -> void:
 func cap_for_key(label: String) -> MeshInstance3D:
 	return caps.get(label)
 
+var trace_enabled := true
+var traced_key := ""
+var trace_surfaces: Array = []
+var trace_material := StandardMaterial3D.new()
+
+func show_action_trace(key: String) -> void:
+	if not linkage_view or escapement_view or not trace_enabled:
+		key = ""
+	if key == traced_key:
+		return
+	for mesh: MeshInstance3D in trace_surfaces:
+		mesh.material_overlay = null
+	trace_surfaces.clear()
+	traced_key = key
+	if key != "Space" and not actions.has(key):
+		return
+	trace_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	trace_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	trace_material.no_depth_test = true
+	trace_material.render_priority = 2
+	trace_material.albedo_color = Color(0.98, 0.66, 0.18, 0.50)
+	for id in ESCAPE_PARTS:
+		trace_surfaces.append_array(pivots[id].find_children("*", "MeshInstance3D", true, false))
+	if key == "Space":
+		trace_surfaces.append(spacebar)
+		trace_surfaces.append_array(pivots[&"HildaSpaceTrip"].find_children("*", "MeshInstance3D", true, false))
+	else:
+		trace_surfaces.append_array(action_meshes["Action " + key])
+		trace_surfaces.append_array(pivots[actions[key][0]].find_children("*", "MeshInstance3D", true, false))
+	for mesh: MeshInstance3D in trace_surfaces:
+		mesh.material_overlay = trace_material
+
 func _register_tab_controls() -> void:
 	# Photo 09 identifies all three caps. The GLB stores them as individual
-	# frame children. Group each cap with its legend and any exposed lever.
-	for label: String in TAB_PARTS:
-		var parts: Array = TAB_PARTS[label]
+	# frame children. Group each cap with its exposed lever.
+	var parts_by_label := TAB_PARTS.duplicate()
+	parts_by_label["backspace"] = BACKSPACE_PARTS
+	for label: String in parts_by_label:
+		var parts: Array = parts_by_label[label]
 		var cap := model.find_child(parts[0], true, false) as MeshInstance3D
 		if not cap:
 			push_error("Missing Hilda tab control: " + label)
@@ -224,7 +452,7 @@ func _register_tab_controls() -> void:
 		cap.get_parent().add_child(pivot)
 		# The upper key uses the printing-key fulcrum. Its position and the
 		# travel of the front paddles are estimates from the resting geometry.
-		pivot.position = Vector3(cap.position.x, 0.36, -0.10)
+		pivot.position = rest[&"HildaBackspaceCrank"].origin if label == "backspace" else Vector3(cap.position.x, 0.36, -0.10)
 		for part_name: String in parts:
 			var part := model.find_child(part_name, true, false) as Node3D
 			if part: part.reparent(pivot, true)
@@ -238,10 +466,13 @@ func _tab_pose(playing: String, depth: float) -> void:
 	for label: String in tab_pivots:
 		var amount := 1.0 if label == tab_held else (depth if label == playing else 0.0)
 		var pivot: Node3D = tab_pivots[label]
-		pivot.rotation.x = amount * (0.09 if label == "tab" else 0.037)
+		pivot.rotation.x = amount * (0.09 if label in ["tab", "backspace"] else 0.037)
 
 func _light(at: Vector3, energy: float, color: Color, shadows: bool) -> DirectionalLight3D:
 	var light := DirectionalLight3D.new()
+	light.set_layer_mask_value(2, true)
+	light.set_layer_mask_value(3, true)
+	light.set_layer_mask_value(4, true)
 	world.add_child(light)
 	light.position = at
 	light.look_at(Vector3.ZERO)
@@ -252,13 +483,24 @@ func _light(at: Vector3, energy: float, color: Color, shadows: bool) -> Directio
 
 func _frame() -> void:
 	var target := Vector3(0.2, 0.79, -0.72) if rear_view else CAMERA_TARGET
+	if linkage_view:
+		target = Vector3(0.0, 0.44, 0.02)
+	if escapement_view and escape_labels.parts.has("HildaEscapeWheel"):
+		target = escape_labels.parts.HildaEscapeWheel.global_position + Vector3(0, -0.035, 0)
+	if backspace_view:
+		target = Vector3(0.84, 0.48, -0.15)
 	if carriage_view and pivots.has(&"HildaCarriage"):
 		var translation: Vector3 = pivots[&"HildaCarriage"].position - rest[&"HildaCarriage"].origin
 		target = Vector3(-1.52, 1.18, -0.48) + translation
+	target += camera_pan
 	var aspect := maxf(size.x / maxf(size.y, 1.0), 0.5)
 	var fit := maxf(1.0, 1.28 / aspect)
 	camera.position = target + distance * fit * Vector3(sin(yaw) * cos(elevation), sin(elevation), cos(yaw) * cos(elevation))
 	camera.look_at(target)
+	if escapement_view:
+		escape_labels.queue_redraw()
+	if overview_labels.visible:
+		overview_labels.queue_redraw()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED and is_instance_valid(camera) and camera.is_inside_tree():
@@ -266,13 +508,95 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not tab_held.is_empty():
 		tab_held = ""
 		_tab_pose(tab_playing, tab_depth)
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if not handle_grab.is_empty():
+			_end_handle(true)
+		if not grabbed_key.is_empty():
+			_finish_key_grab(true)
+		orbiting = false
+		panning = false
+		suppress_orbit = false
+
+func set_carriage_release(held: bool) -> void:
+	if held and not writer.carriage_held():
+		flush()
+	carriage_release_key = held
+	_update_carriage_release()
+
+func _update_carriage_release() -> void:
+	var previous: bool = writer.carriage_held()
+	writer.set_carriage_release("right", carriage_release_key or handle_grab == "Carriage release")
+	_rotate_pivot(&"HildaCarriageRelease", 0.22 if writer.carriage_held() else 0.0)
+	sync()
+	if previous != writer.carriage_held():
+		carriage_controls_changed.emit()
+
+func set_margin_release(held: bool) -> void:
+	margin_release_key = held
+	_update_margin_release()
+
+func _update_margin_release() -> void:
+	writer.set_margin_held(margin_release_key or handle_grab == "Margin release")
+	_rotate_pivot(&"HildaMarginRelease", 0.065 if writer.margin_held else 0.0)
+	carriage_controls_changed.emit()
+
+func set_margin_stop(side: String, column: float) -> bool:
+	if side not in ["left", "right"] or not is_finite(column) or writer.data.center_locked:
+		return false
+	var destination := roundi(column)
+	if destination < writer.rail_left() or destination > writer.rail_right():
+		return false
+	if side == "left":
+		if destination >= writer.data.right: return false
+		writer.data.left = destination
+	else:
+		if destination <= writer.data.left: return false
+		writer.data.right = destination
+		writer.data.margin_released = false
+	_pose_margin_stops()
+	carriage_controls_changed.emit()
+	return true
+
+func _pose_margin_stops() -> void:
+	var centre: float = float(writer.dimensions().x) * 0.5 / float(writer.PITCH) - float(writer.MARGIN) / float(writer.PITCH) - 0.5
+	for side: String in ["left", "right"]:
+		var squeezing := handle_grab == "Margin " + side
+		var column: float = margin_preview if squeezing else float(writer.data[side])
+		var suffix: String = side.capitalize()
+		var id := StringName("HildaMarginStop" + suffix)
+		if not pivots.has(id): continue
+		var rider: Node3D = pivots[id]
+		rider.position.x = (column - centre) * COLUMN_PITCH
+		_rotate_pivot(StringName("HildaMarginClasp" + suffix), -0.25 if squeezing else 0.0)
+
+func release_carriage_controls() -> void:
+	carriage_release_key = false
+	margin_release_key = false
+	suppress_grab_orbit = false
+	if _is_bail_handle(handle_grab) or handle_grab in ["Carriage release", "Margin release", "Margin left", "Margin right", "Shift left", "Shift right", MOUNTED_POSTCARD, INSTALLED_RIBBON, "Ribbon leader", "Left spool", "Right spool"]:
+		_end_handle(true)
+	_update_carriage_release()
+	_update_margin_release()
 
 func set_rear_view(enabled: bool) -> void:
+	overview_labels.hide()
+	backspace_view = false
+	backspace_inset.hide()
+	backspace_detail.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	escapement_view = false
+	escape_labels.hide()
+	camera.cull_mask = 1
+	if linkage_view:
+		linkage_view = false
+		show_action_trace("")
+		for surface in pick_barriers:
+			surface.show()
 	carriage_view = false
 	rear_view = enabled
 	yaw = PI if enabled else 0.22
 	elevation = 0.14 if enabled else 0.48
 	distance = 6.5 if enabled else 7.45
+	camera_pan = Vector3.ZERO
 	rear_fill.light_energy = 0.42 if enabled else 0.075
 	_frame()
 
@@ -285,6 +609,130 @@ func set_carriage_view(enabled: bool) -> void:
 		distance = 3.05
 	_frame()
 
+func set_linkage_view() -> void:
+	set_rear_view(false)
+	linkage_view = true
+	for surface in pick_barriers:
+		surface.hide()
+	yaw = 0.42
+	elevation = -0.69
+	distance = 4.1
+	_frame()
+
+func set_internal_overview() -> void:
+	set_linkage_view()
+	camera.cull_mask = 8
+	overview_labels.show()
+	camera_pan = Vector3(0.35, 0.15, 0)
+	yaw = 0.92
+	elevation = 0.13
+	distance = 7.0
+	_frame()
+
+func set_escapement_view() -> void:
+	set_linkage_view()
+	escapement_view = true
+	show_action_trace("")
+	escape_labels.show()
+	camera.cull_mask = 2
+	yaw = 0.46
+	elevation = 0.12
+	distance = 0.85
+	_frame()
+
+func _setup_backspace_detail() -> void:
+	backspace_detail.size = Vector2i(600, 360)
+	backspace_detail.world_3d = view.world_3d
+	backspace_detail.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	world.add_child(backspace_detail)
+	var detail_camera := Camera3D.new()
+	backspace_detail.add_child(detail_camera)
+	detail_camera.cull_mask = 4
+	detail_camera.near = 0.01
+	detail_camera.fov = 28
+	var focus: Vector3 = pivots[&"HildaEscapeWheel"].global_position + Vector3(0.095, -0.035, 0)
+	detail_camera.position = focus + Vector3(0.04, 0.12, 0.72)
+	detail_camera.look_at(focus)
+	detail_camera.current = true
+	backspace_inset.texture = backspace_detail.get_texture()
+	backspace_inset.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	backspace_inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(backspace_inset)
+	backspace_inset.anchor_left = 0.65
+	backspace_inset.anchor_right = 0.99
+	backspace_inset.anchor_top = 0.015
+	backspace_inset.anchor_bottom = 0.33
+	backspace_inset.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	backspace_inset.hide()
+
+func set_backspace_view() -> void:
+	set_linkage_view()
+	backspace_view = true
+	backspace_detail.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	backspace_inset.show()
+	camera.cull_mask = 4
+	yaw = 0.98
+	elevation = 0.46
+	distance = 2.75
+	_frame()
+
+func _backspace_pose(depth: float, travel: float, caught: bool) -> void:
+	_tab_pose("backspace", depth)
+	_rotate_pivot(&"HildaBackspaceCrank", depth * 0.09)
+	var wire: Node3D = pivots[&"HildaBackspaceWire"]
+	var wire_home: Transform3D = rest[&"HildaBackspaceWire"]
+	var crank: Node3D = pivots[&"HildaBackspaceCrank"]
+	var crank_home: Transform3D = rest[&"HildaBackspaceCrank"]
+	var start: Vector3 = crank.transform * (crank_home.affine_inverse() * wire_home.origin)
+	# Close the longitudinal wire by rotating the rear bell crank on its
+	# mounting pin. Its perpendicular output arm drives the transverse pull.
+	var rear: Node3D = pivots[&"HildaBackspaceTransfer"]
+	var rear_home: Transform3D = rest[&"HildaBackspaceTransfer"]
+	var input := Vector3.RIGHT * 0.11
+	var output := Vector3.FORWARD * 0.26
+	var low := -0.16
+	var high := 0.0
+	for iteration in 16:
+		var angle := (low + high) * 0.5
+		var end := rear_home * input.rotated(Vector3.UP, angle)
+		if end.distance_to(start) < 0.69: low = angle
+		else: high = angle
+	rear.transform = rear_home.rotated_local(Vector3.UP, (low + high) * 0.5)
+	var span: Vector3 = rear.transform * input - start
+	wire.transform = Transform3D(Basis.looking_at(span.normalized()), start)
+	_offset_pivot(&"HildaBackspacePull", rear.transform * output - rear_home * output)
+	var dog: Node3D = pivots[&"HildaBackspaceDog"]
+	var clearance := 1.0 - smoothstep(0, 0.23, depth)
+	if caught: clearance = 1.0 - smoothstep(0.85, 0.98, depth)
+	dog.transform = rest[&"HildaBackspaceDog"].rotated_local(Vector3.FORWARD, 0.42 * clearance)
+	var lift := 0.0 if caught else smoothstep(0.0, 0.30, travel) * (1.0 - smoothstep(0.72, 1.0, travel))
+	_pose_dogs(lift, 0)
+	if backspace_view:
+		var description := "Holding dog caught previous tooth" if caught else ("Rack moving back" if travel > 0 else "Holding dog")
+		escape_phase = description
+		escapement_phase_changed.emit(description)
+
+func _begin_backspace(pointer: Vector2, point: Vector3) -> void:
+	flush()
+	grabbed_key = "backspace"
+	backspace_origin = writer.data.col
+	var stop: int = writer.rail_left() if writer.margin_held or writer.data.col < writer.data.left else writer.data.left
+	backspace_target = maxf(stop, backspace_origin - 1.0)
+	if writer.data.center_locked or writer.carriage_held() or not writer.data.sheet_loaded or registration_pulled:
+		backspace_target = backspace_origin
+	print_grab.begin(pointer, _screen_direction(point, Vector3.DOWN * 0.08))
+
+func _drag_backspace(pointer: Vector2) -> void:
+	var depth := print_grab.drag(pointer)
+	if not print_grab.tripped and depth >= 0.94:
+		print_grab.tripped = true
+		carriage_control_requested.emit("backspace", 1.0)
+		backspace_target = writer.data.col
+	var travel := smoothstep(0.23, 0.94, depth)
+	var column := backspace_target if print_grab.tripped else lerpf(backspace_origin, backspace_target, travel)
+	_place_column(column)
+	_backspace_pose(depth, travel, print_grab.tripped and backspace_target != backspace_origin)
+
 func _rotate_pivot(id: StringName, radians: float) -> void:
 	if pivots.has(id):
 		var home: Transform3D = rest[id]
@@ -296,11 +744,47 @@ func _offset_pivot(id: StringName, offset: Vector3) -> void:
 		var home: Transform3D = rest[id]
 		node.position = home.origin + offset
 
+func _is_bail_handle(label: String) -> bool:
+	return label == PAPER_BAIL or BAIL_ROLLERS.has(label)
+
+func _pose_bail() -> void:
+	_rotate_pivot(BAIL_PIVOT, BAIL_SWING * float(writer.data.bail_lift))
+	for label: String in BAIL_ROLLERS:
+		var id := StringName(SERVICE_HANDLES[label])
+		if pivots.has(id):
+			var roller: Node3D = pivots[id]
+			roller.position.x = lerpf(BAIL_RAIL.x, BAIL_RAIL.y, float(writer.data[BAIL_ROLLERS[label]]))
+
+func _set_bail_value(label: String, value: float) -> void:
+	var gap := BAIL_ROLLER_WIDTH / (BAIL_RAIL.y - BAIL_RAIL.x)
+	var key := "bail_lift" if label == PAPER_BAIL else str(BAIL_ROLLERS[label])
+	match label:
+		PAPER_BAIL:
+			value = clampf(value, 0.0, 1.0)
+			writer.data.bail_up = value >= 0.5
+		"Left bail roller":
+			value = clampf(value, 0.0, maxf(0.0, float(writer.data.bail_right) - gap))
+		"Right bail roller":
+			value = clampf(value, minf(1.0, float(writer.data.bail_left) + gap), 1.0)
+	if is_equal_approx(float(writer.data[key]), value): return
+	writer.data[key] = value
+	_pose_bail()
+	carriage_controls_changed.emit()
+
 func set_shift(held: bool) -> void:
 	shift_held = held
 
 func set_cover_open(open: bool) -> void:
+	if cover_open == open:
+		return
 	cover_open = open
+	cover_changed.emit(open)
+
+func _pose_cover(depth: float) -> void:
+	cover_depth = clampf(depth, 0.0, 1.0)
+	var hinge_rotation := Basis(Vector3.RIGHT, -0.92 * smoothstep(0.0, 1.0, cover_depth))
+	pivots[&"HildaRibbonCover"].transform = rest[&"HildaRibbonCover"] * Transform3D(
+		hinge_rotation, cover_hinge - hinge_rotation * cover_hinge)
 
 func _rear_cover_hinge(cover: Node3D) -> Vector3:
 	# Photograph 06 shows the front edge standing above the keys while the
@@ -319,25 +803,55 @@ func _rear_cover_hinge(cover: Node3D) -> Vector3:
 func _surface_point(x: float, depth: float) -> Vector3:
 	# Follow the platen down the front, under its belly, then up the rear
 	# paper table. The leading edge rises above the ribbon as lines feed.
-	if depth < 0.0:
-		return PLATEN_CENTER + Vector3(x, -depth, PAPER_RADIUS)
-	var arc := depth / PAPER_RADIUS
-	if arc <= PI:
-		return PLATEN_CENTER + Vector3(x, -PAPER_RADIUS * sin(arc), PAPER_RADIUS * cos(arc))
-	var tail := depth - PI * PAPER_RADIUS
-	# A raised rest holds the back of a long sheet upright at the contact line.
-	var free_tail := PLATEN_CENTER + Vector3(x, tail * 0.96, -PAPER_RADIUS - tail * 0.28)
-	if support_travel > 0.8 and tail > 0.78:
-		var at_rest := Vector3(x, 0.78 * 0.96, -PAPER_RADIUS - 0.78 * 0.28)
-		var held_tail := PLATEN_CENTER + at_rest + Vector3.UP * (tail - 0.78)
-		return free_tail.lerp(held_tail, smoothstep(0.8, 1.0, support_travel))
-	return free_tail
+	var rear := depth > PI*PAPER_RADIUS
+	if depth >= 0. and not rear:
+		var arc := depth/PAPER_RADIUS
+		return PLATEN_CENTER+Vector3(x,-PAPER_RADIUS*sin(arc),PAPER_RADIUS*cos(arc))
+	var run := depth-PI*PAPER_RADIUS if rear else -depth
+	var curvature := 1.05 if writer.data.paper=="Postcard" else 2.05
+	var exit := PLATEN_CENTER+Vector3(x,0.,-PAPER_RADIUS if rear else PAPER_RADIUS)
+	var curve := preload("res://machines/PaperGravity.gd").arc(run,1.28 if rear else 1.55,curvature)
+	var point := exit+Vector3(0.,curve.x,-curve.y)
+	# Transverse stiffness distributes the narrow central rest's support
+	# across the sheet. Both ends pass it on the operator side, with the
+	# emerging leaf in front of the incoming one.
+	var support_face := 1.352 if rear else 1.334
+	var rest_weight := smoothstep(0.,1.,support_travel)*(1.-.16*smoothstep(.07,1.12,absf(x)))
+	if rest_weight>0.:
+		# First point where the hanging strip reaches the support face.
+		var launch := 1.28 if rear else 1.55
+		var contact_angle := asin(clampf(sin(launch)-curvature*(support_face+exit.z),-1.,1.))
+		var contact_run := (launch-contact_angle)/curvature
+		if run>contact_run:
+			var contact_y := exit.y+(cos(contact_angle)-cos(launch))/curvature
+			var tip := 1.22+1.28+1.17*clampf(support_travel-1.,0.,1.)
+			if contact_y>=1.22 and contact_y<=tip:
+				var rise := minf(run-contact_run,tip-contact_y)
+				var beyond := preload("res://machines/PaperGravity.gd").arc(run-contact_run-rise,1.55,curvature)
+				point=point.lerp(Vector3(x,contact_y+rise+beyond.x,-support_face-beyond.y),rest_weight)
+	return paper_contact(point,rear)
+
+func paper_contact(point: Vector3, rear: bool) -> Vector3:
+	var back := -point.z
+	if absf(point.x)<1.385 and back>=1.24 and back<1.41:
+		point.y=maxf(point.y,1.291 if back<1.33 else 1.346)
+	if rear and support_travel>.0 and point.y>1.22:
+		var height := (1.28+1.17*clampf(support_travel-1.,0.,1.))*smoothstep(0.,1.,support_travel)
+		var reach := smoothstep(0.,.16,height-(point.y-1.22))
+		var carry := (1.-smoothstep(.07,.80,absf(point.x)))*reach
+		point.z=lerpf(point.z,maxf(point.z,-1.36),carry)
+	return point
+
+func _printed_to(half_line: float) -> float:
+	var lines := half_line + float(hand_paper.extra_feed) - float(hand_paper.remaining_feed())
+	return (float(writer.BASE) + lines * float(writer.LEADING) * .5) * COLUMN_PITCH / float(writer.PITCH)
 
 func _shape_sheet(dims: Vector2i, half_line: float) -> void:
 	var units_per_pixel := COLUMN_PITCH / float(writer.PITCH)
 	var total_height := dims.y * units_per_pixel
 	var width := dims.x * units_per_pixel
-	var printed_to := (float(writer.BASE) + half_line * float(writer.LEADING) * 0.5) * units_per_pixel
+	var printed_to := _printed_to(half_line)
+	
 	var heights: Array[float] = [0.0]
 	for segment in 25:
 		var height := printed_to + PI * PAPER_RADIUS * segment / 24.0
@@ -347,15 +861,26 @@ func _shape_sheet(dims: Vector2i, half_line: float) -> void:
 	if contact_height < total_height and contact_height > 0:
 		heights.append(contact_height)
 	heights.append(total_height)
+	for row in range(1, 36):
+		heights.append(total_height * row / 36.0)
+	heights.sort()
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var columns := 32
 	var previous := 0.0
 	for i in range(1, heights.size()):
 		var current := heights[i]
-		for corner in [Vector2(0, previous), Vector2(1, previous), Vector2(1, current),
-				Vector2(0, previous), Vector2(1, current), Vector2(0, current)]:
-			mesh.set_uv(Vector2(corner.x, corner.y / total_height))
-			mesh.add_vertex(_surface_point((corner.x - 0.5) * width, corner.y - printed_to))
+		if is_equal_approx(current, previous): continue
+		for column in columns:
+			var left := float(column) / columns
+			var right := float(column+1) / columns
+			for corner in [Vector2(left, previous), Vector2(right, previous), Vector2(right, current),
+					Vector2(left, previous), Vector2(right, current), Vector2(left, current)]:
+				var uv := Vector2(corner.x, corner.y / total_height)
+				mesh.set_uv(uv)
+				var flat := Vector2((corner.x - 0.5) * width, printed_to-corner.y).rotated(float(writer.data.paper_skew))
+				var point := _surface_point(flat.x + float(writer.data.paper_side)*COLUMN_PITCH/.025, -flat.y)
+				mesh.add_vertex(postcard_flex.deform(uv,point))
 		previous = current
 	mesh.generate_normals()
 	sheet.mesh = mesh.commit()
@@ -365,7 +890,15 @@ func _place_column(column: float) -> void:
 	var center_pixel := float(writer.MARGIN) + (column + 0.5) * float(writer.PITCH)
 	var travel := (dims.x * 0.5 - center_pixel) * COLUMN_PITCH / float(writer.PITCH)
 	_offset_pivot(&"HildaCarriage", Vector3.RIGHT * travel)
-	if carriage_view: _frame()
+	# Pinion pitch radius = 20 rack teeth per revolution. The drawband
+	# shortens against its fixed drum as the carriage anchor moves left.
+	var wheel: Node3D = pivots[&"HildaEscapeWheel"]
+	wheel.transform = rest[&"HildaEscapeWheel"].rotated_local(Vector3.FORWARD, deg_to_rad(9.38) - column * TAU / 20.0)
+	var drum: Node3D = pivots[&"HildaDrawDrum"]
+	drum.transform = rest[&"HildaDrawDrum"].rotated_local(Vector3.FORWARD, travel / 0.085)
+	pivots[&"HildaDrawband"].scale.x = (2.74 + travel) / 2.74
+	if carriage_view and handle_grab != "Carriage release": _frame()
+	if overview_labels.visible: overview_labels.queue_redraw()
 
 func spacing_detent() -> int:
 	if writer.data.free_platen: return 3
@@ -393,6 +926,8 @@ func _feed_pose(half: float, platen_half: float) -> void:
 func sync() -> void:
 	if not model or not writer:
 		return
+	_sync_ribbon()
+	hand_paper.sync()
 	sheet.visible = bool(writer.data.get("sheet_loaded", true))
 	if last_texture != writer.texture:
 		last_texture = writer.texture
@@ -401,19 +936,65 @@ func sync() -> void:
 	if detent != selected_detent:
 		selected_detent = detent
 		_rotate_pivot(&"HildaLineSpacingSelector", -SELECTOR_STEP * detent)
+	_pose_margin_stops()
+	_pose_bail()
+	if postcard_raster != writer.raster:
+		if handle_grab == MOUNTED_POSTCARD: handle_grab = ""
+		postcard_raster = writer.raster
+		postcard_flex.reset()
+		paper_shape = Vector3(-1,-1,-1)
+	if sheet.visible:
+		if postcard_flex.refresh() and (postcard_flex.pull != Vector3.ZERO or postcard_flex.has_residue):
+			paper_shape = Vector3(-1,-1,-1)
+		writer.postcard_registration = postcard_flex.registration()
+	else:
+		writer.postcard_registration = Vector2.ZERO
 	if queue.is_empty():
-		_place_column(float(writer.data.col))
+		if grabbed_key != "backspace":
+			_pose_dogs(correcting_space, correcting_space)
+			_place_column(writer.carriage_column())
 		_feed_pose(float(writer.data.half), float(writer.data.platen_half))
 		_set_return(return_preload)
+		_sync_lodged_bars()
+
+func _sync_lodged_bars() -> void:
+	if not writer.data.jammed:
+		for label in lodged_depths:
+			_pose_train(label, 0.0)
+		lodged_depths.clear()
+		return
+	if lodged_depths.is_empty():
+		for index in range(writer.data.events.size() - 1, -1, -1):
+			var label := str(writer.data.events[index].key)
+			if actions.has(label) and not lodged_depths.has(label):
+				lodged_depths[label] = 0.78 if lodged_depths.is_empty() else 0.85
+				if lodged_depths.size() == 2:
+					break
+	for label in lodged_depths:
+		var depth := float(lodged_depths[label])
+		_pose_train(label, pow(depth, 1.5))
+
+func _pose_train(label: String, bar_depth: float) -> void:
+	if actions.has(label):
+		var action: Array = actions[label]
+		_rotate_pivot(action[2], -2.54 * bar_depth)
+		linkage.close_train(label, rest)
 
 func strike(event: Dictionary, on_contact: Callable) -> void:
 	if event.is_empty():
 		return
 	queue.append({"event": event, "callback": on_contact, "made_contact": false,
+		"target_col": float(event.get("target_col",writer.carriage_column())),
 		"half":float(writer.data.half), "platen":float(writer.data.platen_half)})
 	if queue.size() == 1:
 		elapsed = 0.0
+		if event.key == grabbed_key and print_grab.tripped and print_grab.moved:
+			var duration := clampf(float(event.get("motion_duration", 0.105)), 0.055, 0.2)
+			elapsed = duration * CONTACT_PHASE * 0.9
 		_place_column(float(event.col))
+
+func ribbon_contact_shift_mm() -> float:
+	return ribbon_pull.contact_shift_mm() if ribbon_route.installed() else 0.
 
 func space_advance(from_column: int) -> void:
 	# Spaces use the escapement but do not lift the ribbon or strike the page.
@@ -421,7 +1002,8 @@ func space_advance(from_column: int) -> void:
 		"motion_duration":0.085}, Callable())
 
 func carriage_motion(kind: String, from_col: float, from_half: float, from_platen: float) -> void:
-	if kind not in ["return", "platen"] and not TAB_PARTS.has(kind): return
+	if kind == "backspace" and grabbed_key == "backspace" and print_grab.tripped: return
+	if kind not in ["return", "platen", "tab_clear_all"] and not tab_pivots.has(kind): return
 	var to_col := float(writer.data.col)
 	var to_half := float(writer.data.half)
 	var to_platen := float(writer.data.platen_half)
@@ -430,7 +1012,7 @@ func carriage_motion(kind: String, from_col: float, from_half: float, from_plate
 	var duration := 0.23 + minf(absf(from_col-to_col)*0.005, 0.36) if kind == "return" else 0.075
 	if kind == "tab":
 		duration = 0.11 + minf(absf(to_col-from_col)*0.005, 0.32)
-	elif kind in ["tab_set", "tab_clear"]:
+	elif kind in ["tab_set", "tab_clear", "tab_clear_all", "backspace"]:
 		duration = 0.11
 	var event := {"key":kind, "col":from_col, "motion_duration":duration}
 	var stroke := {"event":event, "callback":Callable(), "made_contact":true,
@@ -463,39 +1045,75 @@ func _contact(stroke: Dictionary) -> void:
 func flush() -> void:
 	# Scene switches and saves may occur while the slug is still in flight.
 	for stroke in queue:
+		if stroke.has("correct_to"): correcting_space = float(stroke.correct_to)
 		_contact(stroke)
 	queue.clear()
 	elapsed = 0.0
 	return_preload = 0.0
 	tab_held = ""
-	_tab_pose("", 0.0)
+	_backspace_pose(0, 0, false)
+	_rotate_pivot(&"HildaTabClearAll", 0.0)
 	_pose(posed_key, 0.0, 0.0, "")
 	sync()
 
 func _pose(label: String, key_depth: float, bar_depth: float, ink: String) -> void:
-	if spacebar and (label == "Space" or posed_key == "Space"):
-		var displacement := Vector3.DOWN * (0.065 * key_depth if label == "Space" else 0.0)
+	if linkage_view and (actions.has(label) or label == "Space"):
+		show_action_trace(label)
+	var space_depth := maxf(correcting_space, key_depth if label == "Space" else 0.0)
+	_rotate_pivot(&"HildaSpaceTrip", space_depth * 0.065)
+	_rotate_pivot(&"HildaUniversalBar", maxf(smoothstep(0.53, 1.0, key_depth), correcting_space) * 0.29)
+	if spacebar:
+		var displacement := Vector3.DOWN * (0.065 * space_depth)
 		spacebar.transform = spacebar_rest.translated(displacement)
 	if label != posed_key:
 		for id in actions.get(posed_key, []):
 			pivots[id].transform = rest[id]
-		linkage.pose(posed_key)
+		linkage.close_train(posed_key, rest)
 		posed_key = label
-	if actions.has(label):
-		var action: Array = actions[label]
-		_rotate_pivot(action[0], 0.07 * key_depth)
-		_rotate_pivot(action[1], 0.22 * key_depth)
-		_rotate_pivot(action[2], -2.54 * bar_depth)
-		linkage.pose(label)
+	_pose_train(label, bar_depth)
 	# The guide lifts the selected ribbon band into the print line while
 	# both spool ends of the ribbon stay at the same height.
-	var lift := (0.122 if ink == "Red" else 0.070) * smoothstep(0.10, 0.81, key_depth) if actions.has(label) else 0.0
-	for run in ribbon_runs:
-		var anchor: Vector3 = run.anchor
-		var turn := Basis(Vector3.BACK, -run.side * atan2(lift, absf(anchor.x)))
-		run.web.transform = Transform3D(turn, anchor - turn * anchor) * run.home
+	var lift := (0.122 if ink == "Red" else 0.070) * smoothstep(0.10, 0.81, key_depth) if actions.has(label) and ink != "Stencil" else 0.0
+	ribbon_pull.lift = lift
+	ribbon_pull.draw()
 	for mount in ribbon_forks:
 		mount.fork.position = mount.home + Vector3.UP * lift
+
+func set_correcting_space(depth: float, from_column: float, target_column: float) -> void:
+	var event := {"key":"Space", "col":from_column, "motion_duration":0.065}
+	queue.append({"event":event, "callback":Callable(), "made_contact":true,
+		"correct_to":depth, "to_col":target_column, "half":float(writer.data.half),
+		"platen":float(writer.data.platen_half), "to_half":float(writer.data.half),
+		"to_platen":float(writer.data.platen_half)})
+	if queue.size() == 1:
+		elapsed = 0.0
+		_place_column(from_column)
+
+var previous_release := 0.0
+var previous_receive := 0.0
+
+func _pose_dogs(release: float, receive: float) -> void:
+	# The receiving dog enters before the holding dog clears. It withdraws
+	# only after the holding dog is back in the next tooth's path.
+	var last_phase := escape_phase
+	escape_phase = "Holding dog"
+	if receive >= 0.999:
+		escape_phase = "Receiving dog" if release >= 0.999 else ("Holding dog returning" if release < previous_release else "Holding dog releasing")
+	elif receive > 0.001:
+		escape_phase = "Receiving dog entering" if receive >= previous_receive else "Receiving dog releasing"
+	if last_phase != escape_phase:
+		escapement_phase_changed.emit(escape_phase)
+	previous_release = release
+	previous_receive = receive
+	for state in [[&"HildaHoldingDog", release], [&"HildaReceivingDog", 1.0 - receive]]:
+		var id: StringName = state[0]
+		var direction := 1.0 if id == &"HildaHoldingDog" else -1.0
+		pivots[id].transform = rest[id].rotated_local(Vector3.FORWARD, direction * 0.65 * float(state[1]))
+
+func _escapement_fraction(phase: float) -> float:
+	# The first half pitch seats on the receiving dog. The remainder runs
+	# only as that dog withdraws, ending against the returned holding dog.
+	return 0.5 * (smoothstep(CONTACT_PHASE, 0.61, phase) + smoothstep(0.72, 0.84, phase))
 
 func _shift(shifted: bool, delta: float) -> void:
 	if shift_depth == float(shifted): return
@@ -503,23 +1121,56 @@ func _shift(shifted: bool, delta: float) -> void:
 	_offset_pivot(&"HildaShiftBasket", Vector3.DOWN * shift_depth * 0.026)
 	_rotate_pivot(&"HildaLeftShift", shift_depth * 0.07)
 	_rotate_pivot(&"HildaRightShift", shift_depth * 0.07)
-	linkage.sync_basket()
+	linkage.sync_basket(rest)
+
+signal inspection_pause_changed(paused: bool)
+var inspection_paused := false:
+	set(paused):
+		if inspection_paused == paused:
+			return
+		inspection_paused = paused
+		inspection_pause_changed.emit(paused)
+var inspection_rate := 1.0
+var stepping_action := false
+
+func step_action() -> void:
+	if not linkage_view or not inspection_paused or queue.is_empty():
+		return
+	var event: Dictionary = queue[0].event
+	var duration := float(event.get("motion_duration", 0.105))
+	if not queue[0].has("to_col"):
+		duration = clampf(duration, 0.055, 0.20)
+	stepping_action = true
+	_advance_action(minf(duration / 32.0, maxf(0.0, duration - elapsed)))
+	stepping_action = false
 
 func _process(delta: float) -> void:
 	if not model or not writer:
 		return
-	if support_travel != float(support_setting):
-		var contact_before := clampf(support_travel, 0.8, 1.0)
+	if handle_grab == INSTALLED_RIBBON and (cover_depth < .58 or not cover_open or not ribbon_route.installed()):
+		_end_handle(true)
+	ribbon_pull.tick(delta)
+	if sheet.visible and postcard_flex.update(delta):
+		_shape_sheet(writer.dimensions(),float(writer.data.half))
+		writer.postcard_registration = postcard_flex.registration()
+	if _is_bail_handle(handle_grab) and writer.raster != bail_grab_raster:
+		_end_handle(true)
+	_rotate_pivot(&"HildaShiftLock", 0.06 if writer.data.locked else 0.0)
+	if handle_grab not in ["Rest hinge","Rest slide"] and support_travel != float(support_setting):
+		var contact_before := support_travel
 		support_travel = move_toward(support_travel, float(support_setting), delta * 3.0)
 		_pose_support()
-		if contact_before != clampf(support_travel, 0.8, 1.0):
+		if contact_before != support_travel:
 			_shape_sheet(writer.dimensions(), paper_shape.z)
-	if pivots.has(&"HildaRibbonCover") and cover_depth != float(cover_open):
-		cover_depth = move_toward(cover_depth, float(cover_open), delta * 3.5)
-		var rotation_at_hinge := Basis(Vector3.RIGHT, -0.92 * smoothstep(0.0, 1.0, cover_depth))
-		pivots[&"HildaRibbonCover"].transform = rest[&"HildaRibbonCover"] * Transform3D(rotation_at_hinge, cover_hinge - rotation_at_hinge * cover_hinge)
+	if pivots.has(&"HildaRibbonCover") and handle_grab != COVER_HANDLE and cover_depth != float(cover_open):
+		_pose_cover(move_toward(cover_depth, float(cover_open), delta * 3.5))
+	if linkage_view and inspection_paused:
+		return
+	_advance_action(delta * inspection_rate if linkage_view else delta)
+
+func _advance_action(delta: float) -> void:
 	if queue.is_empty():
-		_shift(shift_held or bool(writer.data.get("locked", false)), delta)
+		_shift(shift_held or bool(writer.data.get("locked", false)) or (not grabbed_key.is_empty() and grabbed_shift), delta)
 		return
 	var remaining := delta
 	while not queue.is_empty():
@@ -535,11 +1186,27 @@ func _process(delta: float) -> void:
 		if service:
 			var progress := smoothstep(0.0, 1.0, phase)
 			var feed := progress
-			if TAB_PARTS.has(label):
+			if stroke.has("correct_to"):
+				var pressing := float(stroke.correct_to) > 0.5
+				var depth := progress if pressing else 1.0 - progress
+				correcting_space = depth
+				_pose("Space", depth, 0.0, "")
+				var release := smoothstep(0.35, 0.58, depth)
+				var receive := smoothstep(0.10, 0.35, depth)
+				_pose_dogs(release, receive)
+				progress = smoothstep(0.58, 0.9, depth) if pressing else 1.0 - smoothstep(0.0, 0.24, depth)
+			elif label == "backspace":
+				progress = smoothstep(0.14, 0.65, phase)
+				var depth := smoothstep(0, 0.65, phase) * (1.0 - smoothstep(0.68, 1, phase))
+				_backspace_pose(depth, progress * (1.0 - smoothstep(0.68, 1, phase)), progress >= 1.0)
+			elif tab_pivots.has(label):
 				var depression := smoothstep(0.0, 0.2, phase) * (1.0 - smoothstep(0.79, 1.0, phase))
 				_tab_pose(label, depression)
 				# The rack runs free until the selected stop catches the carriage.
 				progress = smoothstep(0.17, 0.86, phase)
+			elif label == "tab_clear_all":
+				var depth := smoothstep(0.0, 0.25, phase) * (1.0 - smoothstep(0.65, 1.0, phase))
+				_rotate_pivot(&"HildaTabClearAll", depth * 0.32)
 			elif label == "return":
 				# The lever indexes the paper first, then pushes the carriage
 				# into the left stop. Its spring restores the handle on release.
@@ -559,14 +1226,23 @@ func _process(delta: float) -> void:
 		if phase >= CONTACT_PHASE and not stroke.made_contact:
 			# A long display frame can cross contact and rebound together. The
 			# callback must still see the selected slug at its printing position.
-			_pose(label, 1.0, 1.0, ink)
+			_pose(label, 0.78 if event.get("jam", false) else 1.0, 0.69 if event.get("jam", false) else 1.0, ink)
 			_place_column(float(event.col))
 			_contact(stroke)
 		var depth := smoothstep(0.0, CONTACT_PHASE, phase) if phase < CONTACT_PHASE else 1.0 - smoothstep(CONTACT_PHASE, 0.93, phase)
 		var bar := pow(depth, 1.5) if phase < CONTACT_PHASE else pow(depth, 2)
+		if event.get("jam", false):
+			depth = minf(smoothstep(0.0, CONTACT_PHASE, phase), 0.78)
+			bar = pow(depth, 1.5)
 		_pose(label, depth, bar, ink)
-		var next_column := float(queue[1].event.col) if queue.size() > 1 else float(writer.data.col)
-		_place_column(lerpf(float(event.col), next_column, smoothstep(CONTACT_PHASE, 0.88, phase)))
+		var transfer := not is_equal_approx(float(event.col), float(stroke.target_col)) and not bool(event.get("jam",false))
+		if transfer:
+			var release := smoothstep(0.39, CONTACT_PHASE, phase) * (1.0 - smoothstep(0.62, 0.70, phase))
+			var receive := smoothstep(0.30, 0.39, phase) * (1.0 - smoothstep(0.70, 0.76, phase))
+			_pose_dogs(maxf(release, correcting_space), maxf(receive, correcting_space))
+		else:
+			_pose_dogs(correcting_space, correcting_space)
+		_place_column(lerpf(float(event.col), float(stroke.target_col), _escapement_fraction(phase)))
 		if phase < 1.0:
 			break
 		elapsed = 0.0
@@ -582,42 +1258,150 @@ func _pick(pointer: Vector2, include_handles: bool) -> Dictionary:
 	var nearest := INF
 	var picked := {}
 	var domains := [caps, control_meshes] if include_handles else [caps]
+	if include_handles and (cover_depth > 0.58 or linkage_view):
+		domains.append(action_meshes)
 	for domain in domains:
 		for label in domain:
+			if label == "Released sheet" and not writer.data.paper_loose: continue
+			if (RIBBON_PARTS.has(label) or label in ["Ribbon vibrator","Ribbon leader","Left guide","Right guide"]) and label != "Ribbon selector" and cover_depth < 0.58: continue
 			var meshes: Array = domain[label] if domain[label] is Array else [domain[label]]
 			for mesh: MeshInstance3D in meshes:
-				if not mesh.is_visible_in_tree(): continue
-				var local := mesh.global_transform.affine_inverse()
-				var local_origin := local * origin
-				var local_dir := local.basis * direction
-				var hit = mesh.get_aabb().grow(0.003).intersects_ray(local_origin, local_dir)
-				if hit == null: continue
-				# The long, swept handle and curved selector enclose empty space
-				# in their bounding boxes, particularly in the carriage close-up.
-				if handle_faces.has(mesh):
-					hit = null
-					var closest := INF
-					var faces:PackedVector3Array = handle_faces[mesh]
-					for i in range(0,faces.size(),3):
-						var contact = Geometry3D.ray_intersects_triangle(local_origin,local_dir,faces[i],faces[i+1],faces[i+2])
-						if contact == null: continue
-						var depth := local_origin.distance_squared_to(Vector3(contact))
-						if depth < closest:
-							hit = contact
-							closest = depth
-					if hit == null: continue
-				var world_hit: Vector3 = mesh.global_transform * Vector3(hit)
+				var world_hit = _ray_hit(mesh, origin, direction)
+				if world_hit == null: continue
 				var distance_squared := origin.distance_squared_to(world_hit)
 				if distance_squared < nearest:
 					nearest = distance_squared
-					picked = {"label":label, "point":world_hit}
+					picked = {"label":label, "point":world_hit, "mesh":mesh}
+	if include_handles:
+		var ribbon_hit: Dictionary = ribbon_pull.pick(origin,direction,nearest)
+		if not ribbon_hit.is_empty():
+			nearest = origin.distance_squared_to(ribbon_hit.point)
+			picked = ribbon_hit
+			picked.label = INSTALLED_RIBBON
+	if include_handles and _can_bend_postcard() and (sheet.layers & camera.cull_mask) != 0:
+		var contact: Dictionary = postcard_pointer.hit(sheet,origin,direction)
+		if not contact.is_empty() and origin.distance_squared_to(contact.point) < nearest:
+			for barrier in pick_barriers:
+				var occluder = _ray_hit(barrier,origin,direction)
+				if occluder != null and origin.distance_squared_to(occluder) + .000001 < origin.distance_squared_to(contact.point):
+					return picked
+			contact.label = MOUNTED_POSTCARD
+			return contact
+	if not picked.is_empty() and str(picked.label).begins_with("Action "):
+		for barrier in pick_barriers + [sheet]:
+			var hit = _ray_hit(barrier, origin, direction)
+			if hit != null and origin.distance_squared_to(hit) + 0.000001 < nearest:
+				return {}
 	return picked
+
+func _can_bend_postcard() -> bool:
+	return sheet.visible and not writer.data.paper_loose
+
+func _reseat_sheet(pointer: Vector2) -> bool:
+	if not sheet.visible: return false
+	var at := pointer * Vector2(view.size) / size.max(Vector2.ONE)
+	var origin := camera.project_ray_origin(at)
+	var direction := camera.project_ray_normal(at)
+	var point = _ray_hit(sheet,origin,direction)
+	if point == null: return false
+	for barrier in pick_barriers:
+		var occluder = _ray_hit(barrier,origin,direction)
+		if occluder != null and origin.distance_squared_to(occluder) + .000001 < origin.distance_squared_to(point):
+			return false
+	return straighten_sheet()
+
+func straighten_sheet() -> bool:
+	if not sheet.visible: return false
+	writer.data.paper_side=clampf(hand_paper.fence_stop(),-.8,.8)
+	writer.data.paper_skew=0.
+	writer.data.erase("postcard_flex")
+	postcard_flex.reset()
+	writer.postcard_registration=Vector2.ZERO
+	paper_shape=Vector3(-1,-1,-1)
+	carriage_controls_changed.emit()
+	return true
+
+func _begin_postcard(picked: Dictionary, position: Vector2) -> void:
+	flush()
+	handle_grab = MOUNTED_POSTCARD
+	grab_start = position
+	grab_moved = false
+	postcard_pointer.arm(camera,picked)
+
+func _drag_postcard(position: Vector2) -> void:
+	if not _can_bend_postcard() or writer.raster != postcard_raster:
+		_end_handle(true)
+		return
+	if not grab_moved:
+		if position.distance_to(grab_start) <= 4.: return
+		grab_moved = true
+		postcard_flex.begin(postcard_pointer.grip)
+	var scale := Vector2(view.size) / size.max(Vector2.ONE)
+	var pull: Vector3 = postcard_pointer.pull(camera,grab_start*scale,position*scale)
+	postcard_flex.drag(sheet.global_basis.inverse()*pull)
+	writer.postcard_registration = postcard_flex.registration()
+
+func _ray_hit(mesh: MeshInstance3D, origin: Vector3, direction: Vector3) -> Variant:
+	if not mesh.mesh or not mesh.is_visible_in_tree() or (mesh.layers & camera.cull_mask) == 0:
+		return null
+	var inverse := mesh.global_transform.affine_inverse()
+	var local_origin := inverse * origin
+	var local_direction := inverse.basis * direction
+	var hit = mesh.get_aabb().grow(0.003).intersects_ray(local_origin, local_direction)
+	if hit == null:
+		return null
+	var faces: PackedVector3Array = handle_faces.get(mesh, PackedVector3Array())
+	if mesh == sheet:
+		faces = mesh.mesh.get_faces()
+	if faces.is_empty():
+		return mesh.global_transform * Vector3(hit)
+	# Curved and swept controls can enclose substantial empty space in the AABB.
+	var closest := INF
+	var world_hit = null
+	for i in range(0, faces.size(), 3):
+		var contact = Geometry3D.ray_intersects_triangle(local_origin, local_direction, faces[i], faces[i + 1], faces[i + 2])
+		if contact != null and local_origin.distance_squared_to(contact) < closest:
+			closest = local_origin.distance_squared_to(contact)
+			world_hit = mesh.global_transform * Vector3(contact)
+	return world_hit
 
 func _hit_key(pointer: Vector2) -> String:
 	return str(_pick(pointer, false).get("label", ""))
 
 func _screen_direction(point:Vector3, delta:Vector3) -> Vector2:
 	return (camera.unproject_position(point+delta)-camera.unproject_position(point))*size/Vector2(view.size).max(Vector2.ONE)
+
+func _begin_bail_handle(label: String, hit: Vector3) -> void:
+	bail_grab_raster = writer.raster
+	bail_grab_value = float(writer.data["bail_lift" if label == PAPER_BAIL else BAIL_ROLLERS[label]])
+	bail_grab_path.clear()
+	var hinge: Node3D = pivots[BAIL_PIVOT]
+	var local_hit := hinge.to_local(hit)
+	var rest_world: Transform3D = hinge.get_parent().global_transform * rest[BAIL_PIVOT]
+	var span := hinge.global_basis.x * (BAIL_RAIL.y - BAIL_RAIL.x)
+	for sample in range(17):
+		var fraction := float(sample) / 16.0
+		var point := rest_world * local_hit.rotated(Vector3.RIGHT, BAIL_SWING * fraction) if label == PAPER_BAIL \
+			else hit + span * (fraction - bail_grab_value)
+		bail_grab_path.append(_screen_direction(hit, point - hit))
+
+func _drag_bail_handle(offset: Vector2) -> void:
+	if writer.raster != bail_grab_raster:
+		_end_handle(true)
+		return
+	var closest := INF
+	var value := bail_grab_value
+	var segments := bail_grab_path.size() - 1
+	for i in segments:
+		var start := bail_grab_path[i]
+		var edge := bail_grab_path[i + 1] - start
+		if edge.length_squared() < 0.01: continue
+		var fraction := clampf((offset - start).dot(edge) / edge.length_squared(), 0.0, 1.0)
+		var distance := offset.distance_squared_to(start + fraction * edge)
+		if distance < closest:
+			closest = distance
+			value = (i + fraction) / segments
+	_set_bail_value(handle_grab, value)
 
 func _pull_registration():
 	flush()
@@ -631,15 +1415,45 @@ func release_registration():
 		if left_knob: left_knob.position = knob_home
 
 func _begin_handle(label:String, position:Vector2, hit:Vector3, pull:=false) -> void:
+	if label in ["Carriage release", "Margin left", "Margin right"]:
+		flush()
 	handle_grab = label
 	grab_start = position
 	grab_start_feed = float(writer.data.platen_half)
 	grab_start_detent = spacing_detent()
 	grab_moved = false
+	if hand_paper.HINTS.has(label):
+		hand_paper.begin(label,hit)
+		return
+	if label == "Ribbon leader":
+		flush()
+		ribbon_route.begin()
+		return
+	if RIBBON_PARTS.has(label) or label in ["Ribbon vibrator","Left guide","Right guide"]:
+		flush()
+		if label.ends_with("spool"):
+			var seated: bool = writer.data.get("spool_"+label.get_slice(" ",0),true)
+			spool_grab_fraction = 0.0 if seated else 1.0
+			spool_grab_path.clear()
+			var part:Node3D = ribbon_parts[label].part
+			var offset := hit - part.global_position
+			for sample in range(33):
+				var point:Vector3 = part.get_parent().to_global(_spool_point(label, sample/32.0))
+				spool_grab_path.append(camera.unproject_position(point + offset) * size / Vector2(view.size))
+		return
+	if _is_bail_handle(label):
+		_begin_bail_handle(label, hit)
+		return
 	pull_axis = _screen_direction(hit,Vector3.LEFT*0.065).normalized() if label=="Left knob" else Vector2.ZERO
 	if label=="Left knob" and pull: _pull_registration()
 	var step := Vector2.UP*12.0
-	if label.ends_with("knob") and pivots.has(&"HildaPlatenRoll"):
+	if label == COVER_HANDLE:
+		cover_grab_depth = cover_depth
+		var cover: Node3D = pivots[&"HildaRibbonCover"]
+		var pivot := cover.to_global(cover_hinge)
+		var axis := cover.global_basis.x.normalized()
+		step = _screen_direction(hit, -axis.cross(hit - pivot) * 0.82)
+	elif label.ends_with("knob") and pivots.has(&"HildaPlatenRoll"):
 		var radial:Vector3 = hit - pivots[&"HildaPlatenRoll"].global_position
 		radial.x = 0.0
 		var tangent := Vector3.LEFT.cross(radial).normalized()
@@ -648,8 +1462,27 @@ func _begin_handle(label:String, position:Vector2, hit:Vector3, pull:=false) -> 
 		step = _screen_direction(hit,Vector3.RIGHT*0.30)
 	elif label == "Spacing":
 		step = _screen_direction(hit,Vector3.FORWARD*0.12)
+	elif label == "Carriage release":
+		carriage_grab_column = writer.carriage_column()
+		carriage_grab_bypass = writer.data.margin_released
+		_update_carriage_release()
+		step = _screen_direction(hit, Vector3.LEFT * COLUMN_PITCH)
+	elif label in ["Margin left", "Margin right"]:
+		var side := label.get_slice(" ",1)
+		margin_grab_column = float(writer.data[side])
+		margin_preview = margin_grab_column
+		_pose_margin_stops()
+		step = _screen_direction(hit, Vector3.RIGHT * COLUMN_PITCH)
+	elif label == "Margin release":
+		_update_margin_release()
+	elif label in ["Shift left", "Shift right"]:
+		carriage_control_requested.emit("shift_"+label.get_slice(" ",1),1.0)
+	elif label == "Shift Lock":
+		carriage_control_requested.emit("shift_lock",1.0)
+	elif label == "Clear all tabs":
+		carriage_control_requested.emit("tab_clear_all",1.0)
 	grab_axis = step.normalized() if step.length_squared()>0.03 else Vector2.UP
-	grab_travel_px = maxf(4.0,step.length())
+	grab_travel_px = maxf(0.5 if label.begins_with("Margin ") or label == "Carriage release" else 4.0,step.length())
 
 func _drag_handle(position:Vector2) -> void:
 	var offset := position-grab_start
@@ -662,8 +1495,36 @@ func _drag_handle(position:Vector2) -> void:
 			grab_moved = true
 			return
 	grab_moved = true
+	if hand_paper.HINTS.has(handle_grab):
+		hand_paper.drag(handle_grab,offset)
+		return
+	if handle_grab == INSTALLED_RIBBON:
+		ribbon_pull.drag(grab_start,position)
+		return
+	if handle_grab == "Ribbon leader":
+		ribbon_route.drag(position)
+		return
+	if RIBBON_PARTS.has(handle_grab) or handle_grab in ["Ribbon vibrator","Left guide","Right guide"]:
+		if handle_grab.ends_with("spool"):
+			var best := INF
+			for i in range(spool_grab_path.size()-1):
+				var a := spool_grab_path[i]
+				var b := spool_grab_path[i+1]
+				var t := clampf((position-a).dot(b-a)/maxf(a.distance_squared_to(b),0.00001),0,1)
+				var distance_squared := position.distance_squared_to(a.lerp(b,t))
+				if distance_squared < best:
+					best = distance_squared
+					spool_grab_fraction = (i+t)/32.0
+			ribbon_parts[handle_grab].part.position = _spool_point(handle_grab,spool_grab_fraction)
+			for run in ribbon_runs: run.web.visible = false
+		return
+	if _is_bail_handle(handle_grab):
+		_drag_bail_handle(offset)
+		return
 	var amount := offset.dot(grab_axis)/grab_travel_px
 	match handle_grab:
+		COVER_HANDLE:
+			_pose_cover(cover_grab_depth + amount)
 		"Left knob", "Right knob":
 			var initial := grab_start_feed
 			var target := initial + (amount if registration_pulled or writer.data.free_platen else roundf(amount))
@@ -675,8 +1536,18 @@ func _drag_handle(position:Vector2) -> void:
 		"Return":
 			return_preload = clampf(amount,0.0,1.0)*0.62
 			if queue.is_empty(): _set_return(return_preload)
+		"Carriage release":
+			writer.slide_carriage(carriage_grab_column + amount)
+			sync()
+			carriage_controls_changed.emit()
+		"Margin left":
+			margin_preview = clampf(margin_grab_column + amount, writer.rail_left(), writer.data.right-1)
+			_pose_margin_stops()
+		"Margin right":
+			margin_preview = clampf(margin_grab_column + amount, writer.data.left+1, writer.rail_right())
+			_pose_margin_stops()
 
-func _end_handle(cancel:bool, reverse:bool=false) -> void:
+func _end_handle(cancel:bool, reverse:bool=false, pin:bool=false) -> void:
 	var label := handle_grab
 	if registration_pulled:
 		if cancel:
@@ -685,6 +1556,66 @@ func _end_handle(cancel:bool, reverse:bool=false) -> void:
 		return
 	handle_grab = ""
 	if label.is_empty(): return
+	if label == MOUNTED_POSTCARD:
+		mouse_default_cursor_shape = Control.CURSOR_ARROW
+		if grab_moved and writer.raster == postcard_raster:
+			postcard_flex.finish(pin,cancel)
+			writer.postcard_registration = postcard_flex.registration()
+			if not cancel: carriage_controls_changed.emit()
+		return
+	if label == INSTALLED_RIBBON:
+		ribbon_pull.finish(cancel)
+		mouse_default_cursor_shape = Control.CURSOR_ARROW
+		return
+	if hand_paper.HINTS.has(label):
+		hand_paper.finish(label,cancel)
+		return
+	if label == "Ribbon leader":
+		ribbon_route.finish(cancel)
+		return
+	if label in ["Ribbon vibrator","Left guide","Right guide"]: return
+	if RIBBON_PARTS.has(label):
+		if not cancel:
+			if grab_moved and label.ends_with("spool"):
+				ribbon_route.seat(label,spool_grab_fraction < 0.5)
+				carriage_controls_changed.emit()
+			else:
+				_operate_ribbon(label, reverse)
+		_sync_ribbon()
+		return
+	if _is_bail_handle(label):
+		var same_sheet: bool = writer.raster == bail_grab_raster
+		bail_grab_raster = null
+		bail_grab_path.clear()
+		if same_sheet:
+			if cancel and grab_moved:
+				_set_bail_value(label, bail_grab_value)
+			elif not cancel and not grab_moved and label == PAPER_BAIL:
+				_set_bail_value(label, 1.0 if bail_grab_value < 0.5 else 0.0)
+		return
+	match label:
+		COVER_HANDLE:
+			if not cancel:
+				set_cover_open(cover_depth >= 0.5 if grab_moved else not cover_open)
+			return
+		"Carriage release":
+			if cancel:
+				writer.slide_carriage(carriage_grab_column)
+				writer.data.margin_released = carriage_grab_bypass
+			_update_carriage_release()
+			return
+		"Margin release":
+			_update_margin_release()
+			return
+		"Margin left", "Margin right":
+			if not cancel and grab_moved: set_margin_stop(label.get_slice(" ",1),margin_preview)
+			_pose_margin_stops()
+			return
+		"Shift left", "Shift right":
+			carriage_control_requested.emit("shift_"+label.get_slice(" ",1),0.0)
+			return
+		"Shift Lock", "Clear all tabs":
+			return
 	var direction := -1.0 if reverse else 1.0
 	if cancel:
 		if label.ends_with("knob") and grab_moved:
@@ -703,18 +1634,186 @@ func _end_handle(cancel:bool, reverse:bool=false) -> void:
 func _get_tooltip(at_position:Vector2) -> String:
 	if not model: return ""
 	var label:String = _pick(at_position,true).get("label","")
+	if label == MOUNTED_POSTCARD: return "Drag to bend the sheet. Ctrl on release keeps the bend. Double-click to reseat it. Right-click cancels a drag."
+	if label == INSTALLED_RIBBON: return "Pull gently to unspool a little ribbon. Typing takes up the slack. Right-click to cancel."
+	if hand_paper.HINTS.has(label): return hand_paper.HINTS[label]
+	if lodged_depths.has(label.trim_prefix("Action ")):
+		return "Pull toward rest and release to free the caught bars. Right-click to cancel."
+	if label.begins_with("Action "):
+		return "Drag the type action · its key, linkage, and typebar move together"
+	if RIBBON_PARTS.has(label) or label in ["Ribbon vibrator","Ribbon leader","Left guide","Right guide"]:
+		if label == "Ribbon leader": return "Drag the ribbon end to the next guide, fork or spool. Trace back one station to unthread."
+		if label.ends_with("guide") or label == "Ribbon vibrator": return "Drop the loose ribbon end here to route the fabric"
+		if label == "Ribbon selector": return "Ribbon selector · click for black, stencil or red. Shift-click cycles backward."
+		if label.ends_with("spool"): return label + " · click to remove or refit"
+		return label + " · engage this take-up spool"
 	match label:
+		COVER_HANDLE: return "Ribbon cover · drag along its hinge or click to open and close"
 		"tab": return "Tab · advance to the next stop"
 		"tab_clear": return "Clear the tab stop at this column"
 		"tab_set": return "Set a tab stop at this column"
+		"backspace": return "Backspace · drag to catch the previous tooth, or click to step back"
 		"Return": return "Carriage return · click or pull right and release"
 		"Spacing": return "Line spacing · click to cycle, or drag toward the rear to release"
 		"Left knob": return "Drag to turn. Pull outward first, or Ctrl-drag, to adjust the baseline. Release to lock; right-click to undo."
 		"Right knob": return "Platen knob · drag to roll paper, click to advance, Shift-click to reverse"
-	return ""
+		"Carriage release": return "Carriage release · hold and drag horizontally"
+		"Margin release": return "Margin release · hold to type beyond the stop"
+		"Margin left", "Margin right": return "Margin stop · hold the sprung jaw and slide along the scale"
+		"Shift left", "Shift right": return "Shift · press to shift or release Shift Lock"
+		"Shift Lock": return "Shift Lock · click to latch"
+		"Clear all tabs": return "Complete clearance · clear every tab stop"
+		PAPER_BAIL: return "Paper bail · click to lift or lower, or drag along its hinge sweep"
+		"Left bail roller", "Right bail roller": return "Paper bail roller · drag along the rod"
+	return "Click to type or drag through the stroke" if caps.has(label) else ""
+
+func _begin_key_grab(picked: Dictionary, pointer: Vector2, shifted: bool) -> void:
+	grabbed_key = str(picked.label).trim_prefix("Action ")
+	caught_origin = float(lodged_depths.get(grabbed_key, 0.0))
+	if writer.data.jammed and caught_origin == 0.0:
+		grabbed_key = ""
+		return
+	grabbed_shift = shifted
+	var point: Vector3 = picked.point
+	var motion := _screen_direction(point, Vector3.DOWN * 0.065)
+	action_path.clear()
+	if grabbed_key == "Space":
+		print_grab.begin(pointer, motion)
+		_trip_key_grab(-1.0)
+		return
+	if actions.has(grabbed_key) and queue.is_empty():
+		var surface: MeshInstance3D = picked.mesh
+		var surface_point := surface.to_local(point)
+		var ink := str(writer.data.ribbon)
+		for sample in 13:
+			var depth := sample / 12.0
+			_pose(grabbed_key, depth, pow(depth, 1.5), ink)
+			action_path.append(_screen_direction(point, surface.to_global(surface_point) - point))
+		_pose(grabbed_key, caught_origin, pow(caught_origin, 1.5), ink)
+		if caught_origin > 0.0:
+			_sync_lodged_bars()
+		var span := action_path[-1] - action_path[0]
+		if span.length_squared() > 1.0:
+			motion = span
+		if span.length() < 20.0:
+			action_path.clear()
+	print_grab.begin(pointer, motion)
+
+func _drag_key(pointer: Vector2) -> void:
+	if grabbed_key == "backspace":
+		_drag_backspace(pointer)
+		return
+	if grabbed_key == "Space":
+		return
+	var physical_depth := -1.0
+	if not action_path.is_empty():
+		var offset := pointer - print_grab.origin
+		var nearest := INF
+		for index in action_path.size() - 1:
+			var start := action_path[index]
+			var end := action_path[index + 1]
+			var projected := Geometry2D.get_closest_point_to_segment(offset, start, end)
+			var distance := projected.distance_squared_to(offset)
+			if distance < nearest:
+				nearest = distance
+				var segment := end - start
+				var fraction := clampf((projected - start).dot(segment) / maxf(segment.length_squared(), 0.0001), 0.0, 1.0)
+				physical_depth = (index + fraction) / float(action_path.size() - 1)
+	if caught_origin > 0.0 and physical_depth < 0.0:
+		physical_depth = caught_origin + (pointer - print_grab.origin).dot(print_grab.axis) / print_grab.pixels
+	var depth := print_grab.drag(pointer, physical_depth)
+	if caught_origin > 0.0:
+		if print_grab.moved:
+			depth = minf(depth, caught_origin)
+			lodged_depths[grabbed_key] = depth
+			_pose_train(grabbed_key, pow(depth, 1.5))
+		return
+	if print_grab.tripped:
+		return
+	if depth >= 0.94:
+		_trip_key_grab(print_grab.strength())
+	elif queue.is_empty():
+		_pose(grabbed_key, depth, pow(depth, 1.5), str(writer.data.ribbon))
+		# Tilt the receiving dog into the next tooth space while the original
+		# tooth is still locked. Reversing the hand motion withdraws it.
+		_pose_dogs(correcting_space, maxf(correcting_space, smoothstep(0.65, 0.92, depth)))
+
+func _trip_key_grab(strength: float) -> void:
+	print_grab.tripped = true
+	if grabbed_key == "Space":
+		carriage_control_requested.emit("correcting_space", 1.0)
+		return
+	printing_key_pressed.emit(grabbed_key, grabbed_shift, strength)
+	if grabbed_key == "H":
+		key_pressed.emit(grabbed_shift)
+
+func _finish_key_grab(cancelled: bool) -> void:
+	if grabbed_key == "backspace":
+		grabbed_key = ""
+		_backspace_pose(0, 0, false)
+		_place_column(writer.carriage_column())
+		if not cancelled and not print_grab.moved and not print_grab.tripped:
+			carriage_control_requested.emit("backspace", 1.0)
+		return
+	if grabbed_key == "Space":
+		grabbed_key = ""
+		grabbed_shift = false
+		carriage_control_requested.emit("correcting_space", 0.0)
+		return
+	if caught_origin > 0.0:
+		if not cancelled and print_grab.moved and float(lodged_depths.get(grabbed_key, caught_origin)) < 0.22:
+			writer.data.jammed = false
+			writer.message = ""
+			carriage_controls_changed.emit()
+		elif writer.data.jammed:
+			lodged_depths[grabbed_key] = caught_origin
+		caught_origin = 0.0
+		grabbed_key = ""
+		grabbed_shift = false
+		action_path.clear()
+		_sync_lodged_bars()
+		return
+	if not cancelled and not print_grab.moved and not print_grab.tripped:
+		_trip_key_grab(-1.0)
+	if queue.is_empty():
+		_pose(grabbed_key, 0.0, 0.0, "")
+		_pose_dogs(correcting_space, correcting_space)
+	grabbed_key = ""
+	grabbed_shift = false
+	action_path.clear()
+
+func _input(event: InputEvent) -> void:
+	if suppress_grab_orbit:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			suppress_grab_orbit = false
+		if event is InputEventMouse: get_viewport().set_input_as_handled()
+		return
+	if handle_grab not in [MOUNTED_POSTCARD,INSTALLED_RIBBON]: return
+	if event is InputEventMouseMotion:
+		if event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			var local: Vector2 = make_input_local(event).position
+			if handle_grab == MOUNTED_POSTCARD: _drag_postcard(local)
+			else: _drag_handle(local)
+		else: _end_handle(true)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		_end_handle(false,false,event.ctrl_pressed)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		_end_handle(true)
+		suppress_grab_orbit = true
+	elif event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed:
+		_end_handle(true)
+	else:
+		return
+	mouse_default_cursor_shape = Control.CURSOR_ARROW if handle_grab.is_empty() else Control.CURSOR_DRAG
+	get_viewport().set_input_as_handled()
 
 func _gui_input(event: InputEvent) -> void:
 	if not model:
+		return
+	if suppress_orbit:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			suppress_orbit = false
+		accept_event()
 		return
 	if event is InputEventMouseButton:
 		match event.button_index:
@@ -722,44 +1821,92 @@ func _gui_input(event: InputEvent) -> void:
 				if event.pressed:
 					var picked := _pick(event.position,true)
 					var label:String = picked.get("label","")
-					if TAB_PARTS.has(label):
+					if event.double_click and label in ["",MOUNTED_POSTCARD,"Released sheet"] and _reseat_sheet(event.position):
+						accept_event()
+						return
+					if label == "backspace":
+						_begin_backspace(event.position, picked.point)
+						accept_event()
+					elif tab_pivots.has(label):
 						tab_held = label
 						_tab_pose(tab_playing, tab_depth)
 						carriage_control_requested.emit(label, 1.0)
 						accept_event()
+					elif label == MOUNTED_POSTCARD:
+						_begin_postcard(picked,event.position)
+						mouse_default_cursor_shape = Control.CURSOR_DRAG
+						accept_event()
+					elif label == INSTALLED_RIBBON:
+						flush()
+						handle_grab = label
+						grab_start = event.position
+						grab_moved = false
+						ribbon_pull.begin(picked)
+						mouse_default_cursor_shape = Control.CURSOR_DRAG
+						accept_event()
 					elif control_meshes.has(label):
+						hand_paper.shifted = event.shift_pressed
 						_begin_handle(label,event.position,picked.point,event.ctrl_pressed)
 						accept_event()
 					elif not label.is_empty():
-						printing_key_pressed.emit(label, event.shift_pressed)
-						if label == "H": key_pressed.emit(event.shift_pressed)
+						_begin_key_grab(picked, event.position, event.shift_pressed)
 						accept_event()
+				elif not grabbed_key.is_empty():
+					_finish_key_grab(false)
+					accept_event()
 				elif not tab_held.is_empty():
 					tab_held = ""
 					_tab_pose(tab_playing, tab_depth)
 					accept_event()
 				elif not handle_grab.is_empty():
-					_end_handle(false,event.shift_pressed)
+					if handle_grab == "Ribbon leader" and grab_moved: ribbon_route.drag(event.position)
+					_end_handle(false,event.shift_pressed,event.ctrl_pressed)
 					accept_event()
 			MOUSE_BUTTON_RIGHT:
-				if not handle_grab.is_empty():
-					if event.pressed: _end_handle(true)
+				if event.pressed and (not handle_grab.is_empty() or not grabbed_key.is_empty()):
+					if not grabbed_key.is_empty():
+						_finish_key_grab(true)
+					if not handle_grab.is_empty():
+						_end_handle(true)
+					suppress_orbit = true
+				elif event.pressed and event.double_click:
+					if backspace_view: set_backspace_view()
+					elif escapement_view: set_escapement_view()
+					elif linkage_view: set_linkage_view()
+					elif carriage_view: set_carriage_view(true)
+					else: set_rear_view(rear_view)
 				else: orbiting = event.pressed
+				accept_event()
+			MOUSE_BUTTON_MIDDLE:
+				panning = event.pressed
 				accept_event()
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed:
-					distance = clampf(distance * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 2.2, 11.0)
+					distance = clampf(distance * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 0.28 if escapement_view else 2.2, 11.0)
 					_frame()
 					accept_event()
+	elif event is InputEventMouseMotion and not grabbed_key.is_empty():
+		if (event.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			_finish_key_grab(true)
+		else:
+			_drag_key(event.position)
+		accept_event()
 	elif event is InputEventMouseMotion and not handle_grab.is_empty():
 		if (event.button_mask & MOUSE_BUTTON_MASK_LEFT)==0: _end_handle(true)
+		elif handle_grab == MOUNTED_POSTCARD: _drag_postcard(event.position)
 		else: _drag_handle(event.position)
 		accept_event()
-	elif event is InputEventMouseMotion and orbiting:
-		if not (event.button_mask & MOUSE_BUTTON_MASK_RIGHT):
-			orbiting = false
-			return
-		yaw -= event.relative.x * 0.008
-		elevation = clampf(elevation + event.relative.y * 0.007, 0.09, 1.42)
+	elif event is InputEventMouseMotion and (orbiting or panning):
+		orbiting = orbiting and bool(event.button_mask & MOUSE_BUTTON_MASK_RIGHT)
+		panning = panning and bool(event.button_mask & MOUSE_BUTTON_MASK_MIDDLE)
+		if panning or (orbiting and event.ctrl_pressed):
+			var scale := 2.0 * distance * tan(deg_to_rad(camera.fov) * 0.5) / maxf(size.y, 1.0)
+			camera_pan += scale * (-camera.global_basis.x * event.relative.x + camera.global_basis.y * event.relative.y)
+		elif orbiting:
+			yaw = wrapf(yaw - event.relative.x * 0.008, -PI, PI)
+			elevation = clampf(elevation + event.relative.y * 0.007, -1.42, 1.42)
 		_frame()
 		accept_event()
+	elif event is InputEventMouseMotion and (_can_bend_postcard() or (cover_depth >= .58 and ribbon_route.installed())):
+		var label: String = _pick(event.position,true).get("label","")
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if label in [MOUNTED_POSTCARD,INSTALLED_RIBBON] else Control.CURSOR_ARROW

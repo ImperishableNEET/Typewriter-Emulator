@@ -11,6 +11,8 @@ import os
 import tempfile
 
 import bpy
+from mathutils.geometry import delaunay_2d_cdt
+import numpy as np
 from mathutils import Matrix, Vector
 
 
@@ -19,6 +21,7 @@ APP = ROOT / "GodivaStudio/machines/hilda"
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.fps = 60
+markings = json.loads(Path(__file__).with_name("hilda_markings.json").read_text(encoding="utf-8"))
 
 
 def material(name, rgb, metal=0, rough=.4):
@@ -147,6 +150,65 @@ def text(name, label, loc, size, mat, parent, tilt=0, font=None):
     return ob
 
 
+def cast_script(name,loops,mat,parent):
+    """Raise a rounded polished crest over a closed casting with a flat mounting face."""
+    width,height=.564,.585
+    rings=[np.asarray(loop)*np.array((width,height))/1000 for loop in loops]
+    contours=np.concatenate(rings)
+    left,bottom=contours.min(axis=0)
+    right,top=contours.max(axis=0)
+
+    def inside(points):
+        x,y=points.T
+        filled=np.zeros(len(points),dtype=bool)
+        for ring in rings:
+            for a,b in zip(ring,np.roll(ring,-1,axis=0)):
+                if abs(a[1]-b[1])>1e-12:
+                    across=a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1])
+                    filled^=((a[1]>y)!=(b[1]>y)) & (x<across)
+        return filled
+
+    # Closely spaced interior samples let highlights wrap smoothly around each
+    # stroke. Constrained edges preserve all counters and the separate i dot.
+    gx,gy=np.meshgrid(np.arange(left,right,.0025),np.arange(bottom,top,.0025))
+    lattice=np.column_stack((gx.ravel(),gy.ravel()))
+    points=np.concatenate((contours,lattice[inside(lattice)]))
+    edges=[]
+    start=0
+    for ring in rings:
+        edges.extend((start+i,start+(i+1)%len(ring)) for i in range(len(ring)))
+        start+=len(ring)
+    result=delaunay_2d_cdt([Vector(p) for p in points],edges,[],0,1e-8)
+    plan=np.array(result[0])
+    tris=np.array(result[2])
+    caps=tris[inside(plan[tris].mean(axis=1))].tolist()
+    distance=np.full(len(plan),float("inf"))
+    for ring in rings:
+        for a,b in zip(ring,np.roll(ring,-1,axis=0)):
+            line=b-a
+            t=np.clip(((plan-a)*line).sum(axis=1)/max(line@line,1e-15),0,1)
+            delta=plan-(a+t[:,None]*line)
+            distance=np.minimum(distance,(delta*delta).sum(axis=1))
+    radius=.007
+    fraction=np.clip(np.sqrt(distance)/radius,0,1)
+    height=.0023+.0063*np.sqrt(1-(1-fraction)**2)
+    amount=len(plan)
+    verts=[(x,y,z) for (x,y),z in zip(plan,height)]+[(x,y,-.0005) for x,y in plan]
+    boundary=set()
+    for face in caps:
+        for a,b in zip(face,face[1:]+face[:1]):
+            if (b,a) in boundary:
+                boundary.remove((b,a))
+            else:
+                boundary.add((a,b))
+    faces=caps+[tuple(i+amount for i in reversed(face)) for face in caps]
+    faces.extend((b,a,a+amount,b+amount) for a,b in sorted(boundary))
+    obj=mesh(name,verts,faces,mat,parent)
+    for face in list(obj.data.polygons)[:len(caps)]:
+        face.use_smooth=True
+    return obj
+
+
 frame=pivot("HildaFrame")
 cover=pivot("HildaRibbonCover",parent=frame)
 car=pivot("HildaCarriage",parent=frame)
@@ -186,28 +248,67 @@ for s in (-1,1):
     rear_profile("Rear casting side seam",points if s==1 else points[::-1],1.443,.16,base,frame,.018)
     cut(rear,box("recess cutter",(s*1.085,1.40,.179),(.145,.27,.054),black,frame,0))
     box("Inner darkness of rear opening",(s*1.085,1.30,.179),(.164,.016,.072),rubber,frame,.003)
-box("Metal identification plate",(0,1.451,.446),(.854,.019,.141),steel,frame,.009)
+plate_stock=material("Olympia • satin identification plate",(.53,.51,.46),.54,.45)
+plate_ink=material("Olympia • identification plate ink",(.017,.014,.012),0,.58)
+box("Rebated maker plate surround",(0,1.446,.446),(.879,.011,.157),base,frame,.015)
+box("Metal identification plate",(0,1.453,.446),(.854,.010,.133),plate_stock,frame,.004)
 
+
+plate_font=None
+for candidate in ("C:/Windows/Fonts/arialbd.ttf","/Library/Fonts/Arial Bold.ttf",
+                  "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+                  "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
+    if Path(candidate).is_file():
+        plate_font=bpy.data.fonts.load(candidate,check_existing=True)
+        break
 
 def rear_text(name,label,x,y,z,size,mat,parent):
-    o=text(name,label,(x,y,z),size,mat,parent,math.pi/2)
+    o=text(name,label,(x,y,z),size,mat,parent,math.pi/2,font=plate_font)
     o.rotation_euler.z=math.pi
     return o
 
 
-for xx,rows in ((.207,("OLYMPIA WERKE AG","WILHELMSHAVEN","Made in Western Germany")),
-                 (-.20,("Inter-Continental Trading Corporation","90 West Street","NEW YORK 6, N.Y."))):
-    for i,label in enumerate(rows):
-        rear_text("Maker plate "+label,label,xx,1.461,.481-i*.034,
-                  .028 if len(label)<19 else .018,black,frame)
+# Owner 011702. The two headings differ in size, and the distributor line is italic.
+def plate_line(name,label,x,z,width,height,italic=False):
+    obj=rear_text(name,label,x,1.459,z,1,plate_ink,frame)
+    verts=obj.data.vertices
+    if italic:
+        for vert in verts:
+            vert.co.x+=vert.co.y*.18
+    left,right=min(v.co.x for v in verts),max(v.co.x for v in verts)
+    low,high=min(v.co.y for v in verts),max(v.co.y for v in verts)
+    for vert in verts:
+        vert.co.x=(vert.co.x-(left+right)/2)*width/(right-left)
+        vert.co.y=(vert.co.y-(low+high)/2)*height/(high-low)
+
+for label,x,z,w,h,italic in (
+    ("OLYMPIA WERKE AG.",.211,.480,.325,.024,False),
+    ("WILHELMSHAVEN",.211,.447,.267,.023,False),
+    ("Made in Western Germany",.211,.414,.319,.019,False),
+    ("Inter-Continental Trading Corporation",-.213,.480,.401,.020,True),
+    ("90 West Street",-.209,.448,.174,.018,False),
+    ("NEW YORK 6, N. Y.",-.209,.414,.276,.023,False)):
+    plate_line("Maker plate "+label,label,x,z,w,h,italic)
+box("Maker plate dividing rule",(0,1.459,.448),(.002,.001,.057),plate_ink,frame,0)
 for x in (-.40,.40):
-    rod("Plate rivet",(x,1.459,.446),(x,1.467,.446),.011,ivory,frame,16)
-outline_mat=material("Worn foil lettering",(.40,.39,.32),.38)
+    rod("Plate rivet collar",(x,1.458,.446),(x,1.461,.446),.014,barsteel,frame,24)
+    rings=[[(x+radius*math.cos(k*math.tau/24),depth,.446+radius*math.sin(k*math.tau/24))
+            for k in reversed(range(24))] for radius,depth in ((.012,1.460),(.011,1.464),(.007,1.468),(.003,1.469))]
+    head=skin("Plate rivet",rings,plate_stock,frame)
+    for face in head.data.polygons[1:-1]:
+        face.use_smooth=True
+outline_mat=material("Worn foil lettering",(.36,.345,.29),.17,.56)
 for z in (.203,.251):
-    box("Trademark outline",(-.575,1.448,z),(.672,.003,.003),outline_mat,frame,.001)
+    box("Trademark outline",(-.575,1.448,z),(.672,.002,.003),outline_mat,frame,.001)
 for x in (-.911,-.239):
     box("Trademark outline",(x,1.448,.227),(.003,.003,.047),outline_mat,frame,.001)
-rear_text("US trademark","OLYMPIA REG. U.S. PAT. OFF.",-.575,1.451,.226,.040,outline_mat,frame)
+trade=rear_text("US trademark",'"OLYMPIA" REG. U.S. PAT. OFF.',-.575,1.450,.226,1,outline_mat,frame)
+vs=trade.data.vertices
+left,right=min(v.co.x for v in vs),max(v.co.x for v in vs)
+low,high=min(v.co.y for v in vs),max(v.co.y for v in vs)
+for v in vs:
+    v.co.x=(v.co.x-(left+right)/2)*.623/(right-left)
+    v.co.y=(v.co.y-(low+high)/2)*.027/(high-low)
 paper_back=rear_profile("Notched ivory carriage rear",[
     (-1.48,.808),(-1.48,1.222),(-.087,1.222),(-.087,1.158),
     (1.48,1.158),(1.48,.808)],1.419,.09,enamel,car,.009)
@@ -269,11 +370,11 @@ stations=[
     (-1.421,.366,1.655,1.480,False),(-1.39,.376,1.655,1.484,False),
     (-1.15,.462,1.655,1.484,False),(-.94,.541,1.655,1.484,False),
     (-.77,.611,1.655,1.484,False),(-.63,.683,1.655,1.484,False),
-    (-.52,.752,1.655,1.484,False),(-.447,.815,1.655,1.484,False),
-    (-.401,.870,1.655,1.484,False),(-.380,.906,1.655,1.480,False),
-    (-.366,.940,1.655,1.468,True),(-.352,.979,1.655,1.455,True),
-    (-.337,1.019,1.655,1.45,True),(-.323,1.048,1.655,1.45,True),
-    (-.306,1.065,1.655,1.45,True),(-.283,1.073,1.655,1.45,True),
+    (-.52,.752,1.655,1.484,False),(-.465,.815,1.655,1.484,False),
+    (-.431,.870,1.655,1.476,False),(-.408,.906,1.655,1.452,True),
+    (-.385,.940,1.655,1.452,True),(-.359,.979,1.655,1.452,True),
+    (-.332,1.019,1.655,1.452,True),(-.312,1.048,1.655,1.452,True),
+    (-.296,1.065,1.655,1.452,True),(-.277,1.073,1.655,1.452,True),
     (-.238,1.077,1.655,1.45,True),(-.143,1.081,1.655,.869,True),
     (-.139,1.081,1.655,.895,False),(-.127,1.082,1.655,.913,False),
     (-.107,1.083,1.655,.921,False),(-.083,1.084,1.655,.914,False),
@@ -313,7 +414,7 @@ for row,(y,top,width,opening,bridge) in enumerate(stations):
             for i in range(len(strip)-1):
                 q=(prior[i],prior[i+1],strip[i+1],strip[i])
                 faces.append(q if side==1 else q[::-1])
-    if row and stations[row-1][4] and row!=19:
+    if row and stations[row-1][4]:
         faces.append((previous[-1][0],previous[1][0],current[1][0],current[-1][0]))
     previous=current
     sections.append(current)
@@ -327,21 +428,28 @@ for side in (-1,1):
     corner=vertex(side*(stations[-1][2]-.043),y,z-.032)
     face=tuple(cap+[corner,lower])
     faces.append(face if side==1 else face[::-1])
-# Turn the ends of the badge face back into the keyboard opening. Its centre
-# is almost upright; the last few centimetres sweep forward into each cheek.
-previous_band=None
-for i in range(15,19):
-    y,z,_,edge,_=stations[i]
-    centre_y=-.366+(z-.94)*.275
-    offsets=[(-edge,0),(-edge+.007,.36),(-edge+.022,.68),(-edge+.044,.91),
-             (-edge+.075,1),(edge-.075,1),(edge-.044,.91),(edge-.022,.68),
-             (edge-.007,.36),(edge,0)]
-    band=[vertex(x,y+(centre_y-y)*factor,z) for x,factor in offsets]
-    if previous_band:
-        for j in range(len(band)-1):
-            faces.append((previous_band[j],previous_band[j+1],band[j+1],band[j]))
-    previous_band=band
-faces.append(tuple(previous_band+[sections[19][1][0],sections[19][-1][0]]))
+# Form the return along the entire keyboard opening. On the badge rail the
+# enamel rolls toward the keys, then tucks back beneath the folded front.
+# Carry that same roll around each rounded corner and down the inner cheeks.
+rim = ([sections[i][-1][0] for i in range(6,18)] +
+       [sections[i][1][0] for i in range(17,5,-1)])
+for depth, tuck in ((.004,-.004),(.010,-.0045),(.017,-.003),(.056,.012)):
+    inner=[]
+    for sign, rows in ((-1,range(6,18)),(1,range(17,5,-1))):
+        for i in rows:
+            x,y,z=vertices[sections[i][sign][0]]
+            # Outward plan normals of the opening at the rear fillets.
+            angle={15:.08,16:.38,17:1.10}.get(i,0)
+            inner.append(vertex(x+sign*tuck*math.cos(angle),
+                                y+tuck*math.sin(angle),z-depth))
+    for j in range(len(rim)):
+        k=(j+1)%len(rim)
+        faces.append((rim[k],rim[j],inner[j],inner[k]))
+    rim=inner
+badge_slope=.67
+def badge_face_y(z):
+    return -.408+(z-.906)*badge_slope
+
 shell=mesh("One-piece rolled ivory cover",vertices,faces,enamel,cover)
 for face in shell.data.polygons:
     face.use_smooth=True
@@ -351,7 +459,15 @@ gauge.offset=-1
 soften(shell,.004,3)
 script_path=Path("C:/Windows/Fonts/BRUSHSCI.TTF")
 script=bpy.data.fonts.load(str(script_path)) if script_path.exists() else None
-text("Raised Olympia script","Olympia",(0,-.389,.873),.151,steel,cover,math.radians(75),script)
+# Standalone chrome casting. The crossed O, l loop, y/p descenders, i dot
+# and upward terminal follow the owner's raised-cover close-up 004837.
+chrome=material("Olympia • polished script casting",(.72,.73,.70),.72,.22)
+badge=cast_script("Raised Olympia script",markings["ornament"],chrome,cover)
+badge_tilt=math.atan2(1,badge_slope)
+badge_z=.977
+face=Vector((0,badge_face_y(badge_z),badge_z))
+badge.location=face
+badge.rotation_euler.x=badge_tilt
 
 # Owner photo 09 shows an exclamation mark above the three-quarters fraction.
 rows=[
@@ -360,49 +476,147 @@ rows=[
     [("M R",)]+[(v,) for v in "QWERTYUIOP"]+[("¼","½"),("→",)],
     [("",)]+[(v,) for v in "ASDFGHJKL"]+[(":",";"),("@","¢")],
     [("",)]+[(v,) for v in "ZXCVBNM"]+[(",",","),(".","."),("?","/"),("",)]]
+
+def crown(u,v):
+    # Shallow transverse fingertip dish and a gentle rise towards the rear lip.
+    return .113+.008*u*u+.0015*v*v+.008*v
+
+
+def moulded_key(name,x,y,z,width,depth,mat,parent):
+    rim=[]
+    for i in range(48):
+        a=i*math.tau/48
+        cs,sn=math.cos(a),math.sin(a)
+        rim.append((math.copysign(abs(cs)**.55,cs),math.copysign(abs(sn)**.55,sn)))
+    rings=[]
+    # The skirt narrows at its foot. The rolled front edge blends into the dished face.
+    for wide,deep,high,tilt in ((.82,.83,0,.004),(.88,.89,.010,.005),
+                                (.985,.980,.083,.008),(1,1,.101,.008),(.982,.986,.108,.008)):
+        rings.append([(x+u*width*.5*wide,y+v*depth*.5*deep,z+high+v*tilt)
+                      for u,v in rim])
+    for scale in (1,.90,.73,.54,.35,.17,.035):
+        rings.append([(x+u*width*.47*scale,y+v*depth*.47*scale,z+crown(u*scale,v*scale))
+                      for u,v in rim])
+    cap=skin(name,rings,mat,parent)
+    for face in cap.data.polygons[1:]:
+        face.use_smooth=True
+    return cap
+
+
+KEY_TILE = 192
+KEY_GRID = 8
+KEY_ATLAS_SIZE = KEY_TILE * KEY_GRID
+key_face_image = bpy.data.images.new("Hilda photographed key legends", KEY_ATLAS_SIZE, KEY_ATLAS_SIZE, alpha=False)
+printed_ivory = ivory.copy()
+printed_ivory.name = "Olympia • printed cream keytops"
+key_nodes = printed_ivory.node_tree.nodes
+key_texture = key_nodes.new("ShaderNodeTexImage")
+key_texture.image = key_face_image
+key_texture.extension = 'EXTEND'
+key_nodes.active = key_texture
+printed_ivory.node_tree.links.new(key_texture.outputs["Color"], key_nodes.get("Principled BSDF").inputs["Base Color"])
+key_tiles = []
+
+
+def print_key_face(cap, contours, x, y, width, depth, crown_floor):
+    """Map the photographed markings onto the actual molded surface."""
+    tile = len(key_tiles)
+    key_tiles.append(contours)
+    cap.data.materials[0] = printed_ivory
+    uv = cap.data.uv_layers.new(name="Key face")
+    col, row = tile % KEY_GRID, tile // KEY_GRID
+    blank = ((col + .04) / KEY_GRID, (row + .04) / KEY_GRID)
+    for face in cap.data.polygons:
+        if min(cap.data.vertices[i].co.z for i in face.vertices) < crown_floor:
+            for loop_index in face.loop_indices:
+                uv.data[loop_index].uv = blank
+            continue
+        for loop_index in face.loop_indices:
+            vertex = cap.data.vertices[cap.data.loops[loop_index].vertex_index].co
+            uv.data[loop_index].uv = ((col + .5 + (vertex.x - x) / width) / KEY_GRID,
+                                     (row + .5 + (vertex.y - y) / depth) / KEY_GRID)
+
+
+def bake_key_faces():
+    def srgb(rgb):
+        linear = np.asarray(rgb)
+        return np.where(linear <= .0031308, linear * 12.92, 1.055 * linear**(1/2.4) - .055)
+
+    stock = srgb(ivory.diffuse_color[:3])
+    ink = srgb(black.diffuse_color[:3])
+    pixels = np.ones((KEY_ATLAS_SIZE, KEY_ATLAS_SIZE, 4), dtype=np.float32)
+    pixels[:, :, :3] = stock
+    samples = KEY_TILE * 2
+    positions = ((np.arange(samples) + .5) / samples - .5) * 1000 / .94
+    for tile, contours in enumerate(key_tiles):
+        filled = np.zeros((samples, samples), dtype=bool)
+        for contour in contours:
+            for (ax, ay), (bx, by) in zip(contour, contour[1:] + contour[:1]):
+                if ay == by:
+                    continue
+                crosses = np.flatnonzero((positions >= min(ay, by)) & (positions < max(ay, by)))
+                edge = ax + (positions[crosses] - ay) * (bx - ax) / (by - ay)
+                filled[crosses] ^= positions[None, :] < edge[:, None]
+        coverage = filled.reshape(KEY_TILE, 2, KEY_TILE, 2).mean(axis=(1, 3))[:, :, None]
+        x, y = tile % KEY_GRID * KEY_TILE, tile // KEY_GRID * KEY_TILE
+        pixels[y:y + KEY_TILE, x:x + KEY_TILE, :3] = stock + (ink - stock) * coverage
+    key_face_image.pixels.foreach_set(pixels.ravel())
+    key_face_image.update()
+    key_face_image.pack()
+
+
 shift_pivots={}
 printing_keys=[]
 part_names=json.loads((APP/"part_names.json").read_text(encoding="utf-8"))
 for row,legends in enumerate(rows):
     pitch=.220
     for i,labels in enumerate(legends):
-        x=(i-(len(legends)-1)/2)*pitch
+        pivot_x=(i-(len(legends)-1)/2)*pitch
+        # Owner 004924 gives the row stagger in units of one letter-key pitch.
+        x=(i-(len(legends)-1)/2+(.44,0,-.25,.25)[row])*.211
         y=-.493-.229*row
         z=.662-.080*row
-        w=.184
+        w=.183
+        depth=.202
+        if (row,i)==(0,12):
+            y+=.028
+            z+=.040
+        elif (row,i)==(2,0):
+            x+=.055
+            y-=.021
+            w=.138
+            depth=.166
         p=frame
         capname=f"Key {row+1}-{i+1:02d}"
         is_shift=row==3 and i in (0,len(legends)-1)
         if is_shift:
             side=-1 if i==0 else 1
             x+=.043*side
+            pivot_x+=.043*side
             w=.256
-            p=pivot("HildaLeftShift" if side<0 else "HildaRightShift",(x,.10,.36),frame)
+            p=pivot("HildaLeftShift" if side<0 else "HildaRightShift",(pivot_x,.10,.36),frame)
             shift_pivots[side]=p
+        elif (row,i) in ((1,0),(2,0)):
+            p=pivot("HildaMarginRelease" if row==1 else "HildaShiftLock",(pivot_x,.10,.36),frame)
         elif len(labels)==2 or (len(labels[0])==1 and labels[0].isalpha()):
             lower,upper=(labels[-1],labels[0]) if len(labels)==2 else (labels[0].lower(),labels[0])
             ident=part_names[lower] if len(labels)==2 else upper
-            p=pivot(f"Hilda{ident}Key",(x,.10,.36),frame)
+            p=pivot(f"Hilda{ident}Key",(pivot_x,.10,.36),frame)
             capname=f"Hilda{ident}Keycap"
-            printing_keys.append((x,row,ident,lower,upper,p))
-        cap=skin(capname,[[(x+u*w*.50,y+v*.102,z) for u,v in ((-1,-1),(1,-1),(1,1),(-1,1))],
-                          [(x+u*w*.52,y+v*.105,z+.084+.008*v) for u,v in ((-1,-1),(1,-1),(1,1),(-1,1))],
-                          [(x+u*w*.48,y+v*.097,z+.113+.008*v) for u,v in ((-1,-1),(1,-1),(1,1),(-1,1))]],
-                 sage if is_shift else ivory,p,.023)
+            printing_keys.append((pivot_x,row,ident,lower,upper,p))
+        cap = moulded_key(capname,x,y,z,w,depth,sage if is_shift else ivory,p)
         rod(capname+" stem",(x,y,z+.013),(x,y+.035,z-.105),.016,steel,p,8)
-        rod(capname+" lever",(x,y+.035,z-.105),(x,.10,.36),.011,barsteel,p,8)
+        rod(capname+" lever",(x,y+.035,z-.105),(pivot_x,.10,.36),.011,barsteel,p,8)
         if capname.startswith("Hilda"):
-            pickup=Vector((x,.10,.36)).lerp(Vector((x,y+.035,z-.105)),.46)
+            pickup=Vector((pivot_x,.10,.36)).lerp(Vector((x,y+.035,z-.105)),.46)
             pivot("Hilda"+ident+"KeyPin",pickup,p)
-        for j,l in enumerate(labels):
-            if l:
-                offset=(.042-j*.084) if len(labels)==2 else 0
-                text(capname+" legend "+str(j),l,(x,y+offset,z+.115+offset*.085),
-                     (.084 if len(labels)==2 else (.071 if len(l)>1 else .119)),black,p,.080)
-for x,w,s in ((-1.0,.228,"clear"),(0,1.74,""),(1.0,.228,"set")):
-    box("Spacebar" if not s else "Tab "+s,(x,-1.37,.354),(w,.187,.125),ivory,frame,.035)
+        if labels[0]:
+            print_key_face(cap, markings["key_faces"][labels[-1]], x, y, w, depth, z + .100)
+for x,w,s in ((-.930,.216,"clear"),(0,1.634,""),(.930,.216,"set")):
+    cap = box("Spacebar" if not s else "Tab "+s,(x,-1.37,.354),(w,.201,.125),ivory,frame,.024)
     if s:
-        text("Tabulator "+s+" legend",s,(x,-1.369,.418),.068,black,frame)
+        print_key_face(cap, markings["key_faces"][s], x, -1.361, w, .201, .413)
+bake_key_faces()
 for i,m in enumerate((blue,ivory,red)):
     marker=box("Ribbon selector index "+str(i),(1.569,-.96-i*.075,.539-i*.028),(.041,.032,.012),m,cover,.004)
     for v in marker.data.vertices:
@@ -457,9 +671,34 @@ for i,(key_x,key_row,ident,lower,upper,key_parent) in enumerate(printing_keys):
     wire_x=(i-h_slot)*.058
     link=pivot(f"Hilda{ident}Link",(wire_x,-.09,.32),frame)
     links[i]=link
-    input_pin=pivot(f"Hilda{ident}InputPin",(wire_x,-.23,.244),link)
     output_pin=pivot(f"Hilda{ident}OutputPin",(wire_x,-.205,.58),link)
-    tail_pin=pivot(f"Hilda{ident}TailPin",root-radial*.046+Vector((0,0,-.018)),p)
+    tail_pin=pivot(f"Hilda{ident}TailPin",root-radial*.035+Vector((0,0,-.010)),p)
+    # Choose each stepped rocker's input radius so its two rigid draw wires
+    # close at slug contact with the key lever depressed by 0.08 radians.
+    # Tail position and lever proportions are reconstructed, not measured.
+    rocker=world_origin(link)
+    heel=world_origin(tail_pin)
+    heel_full=root+Matrix.Rotation(-contact_angle,3,tangent) @ (heel-root)
+    output_arm=world_origin(output_pin)-rocker
+    wire_length=(world_origin(output_pin)-heel).length
+    lo,hi=0.,.8
+    for _ in range(30):
+        angle=(lo+hi)*.5
+        output_full=rocker+Matrix.Rotation(angle,3,'X') @ output_arm
+        if (output_full-heel_full).length < wire_length:
+            lo=angle
+        else:
+            hi=angle
+    key_pin=world_origin(bpy.data.objects[f"Hilda{ident}KeyPin"])
+    key_center=world_origin(key_parent)
+    key_full=key_center+Matrix.Rotation(.08,3,'X') @ (key_pin-key_center)
+    input_arm=Vector((0,-.14,-.076))
+    arm_full=Matrix.Rotation((lo+hi)*.5,3,'X') @ input_arm
+    rest_delta=rocker-key_pin
+    full_delta=rocker-key_full
+    scale=(rest_delta.length_squared-full_delta.length_squared)/(2*(full_delta.dot(arm_full)-rest_delta.dot(input_arm)))
+    assert .10 < scale < .85, (ident,scale)
+    input_pin=pivot(f"Hilda{ident}InputPin",rocker+input_arm*scale,link)
     rod(tag+" rocking input arm",world_origin(input_pin),world_origin(link),.014,barsteel,link,8)
     rod(tag+" rocking output arm",world_origin(link),world_origin(output_pin),.014,barsteel,link,8)
     rod(tag+" typebar heel",root,world_origin(tail_pin),.014,barsteel,p,8)
@@ -491,16 +730,108 @@ for i in range(len(printing_keys)):
 for i in range(13):
     x=(i-6)*.178
     rod("Rear fork arm",(x,.76,.18),(x,1.06,.29),.014,steel,frame,8)
-for side in (-1,1):
+selector=pivot("HildaColorLever",(1.51,-.96,.55),cover)
+box("Color selector tip",(1.51,-.96,.572),(.095,.064,.053),dark,selector)
+for side,hand in ((-1,"Left"),(1,"Right")):
     x=side*1.033
-    for z,r,h,m in ((.76,.267,.036,dark),(.79,.192,.134,red),(.857,.195,.067,ribbonblack),(.924,.267,.027,dark)):
-        rod("Ribbon reel",(x,.52,z),(x,.52,z+h),r,m,frame,48)
-    rod("Reel retaining nut",(x,.52,.95),(x,.52,.974),.043,steel,frame,20)
-    for z,m in ((.973,red),(1.025,ribbonblack)):
-        pts=[(side*.96,.58),(side*.473,.77),(side*.237,.873),(0,.91)]
-        mesh("Ribbon web",[(xx,yy,k) for xx,yy in pts for k in (z,z+.052)],
-             [(i,i+2,i+3,i+1) for i in (0,2,4)],m,frame)
-    rod("Ribbon fork",(side*.13,.88,.88),(side*.10,.91,1.09),.014,steel,frame)
+    spool=pivot("HildaSpool"+hand,(x,.52,.76),frame)
+    rod("Reel spindle",(x,.52,.74),(x,.52,.97),.032,steel,frame,20)
+    for z,r,h,m in ((.76,.267,.036,dark),(.796,.19,.066,red),(.862,.19,.066,ribbonblack),(.928,.267,.027,dark)):
+        rod("Ribbon reel",(x,.52,z),(x,.52,z+h),r,m,spool,48)
+    for index in range(3):
+        a=index*math.tau/3
+        rod("Reel drive hole",(x+.16*math.cos(a),.52+.16*math.sin(a),.955),
+            (x+.16*math.cos(a),.52+.16*math.sin(a),.958),.035,ribbonblack,spool,16)
+    rod("Reel retaining nut",(x,.52,.955),(x,.52,.979),.043,steel,spool,20)
+    lever=pivot("HildaRibbonReverse"+hand,(side*.712,.64,.85),frame)
+    for yy in (.65,.69):
+        rod("Reverse guide post",(side*.71,yy,.84),(side*.71,yy,1.062),.014,steel,lever)
+    box("Reverse finger tab",(side*.71,.67,1.067),(.088,.084,.022),dark,lever)
+    for z,m in ((.797,red),(.858,ribbonblack)):
+        pts=[(side*.98,.707,0),(side*.71,.67,.075),(side*.473,.77,.14),
+             (side*.237,.873,.17),(side*.10,.91,.176),(0,.91,.176)]
+        mesh("Ribbon web",[(xx,yy,z+rise+h) for xx,yy,rise in pts for h in (0,.061)],
+             [(i,i+2,i+3,i+1) for i in range(0,10,2)],m,frame)
+    rod("Ribbon fork",(side*.13,.88,.88),(side*.10,.91,1.12),.014,steel,frame)
+    rod("Ribbon fork lip",(side*.10,.91,1.12),(side*.10,.94,1.12),.014,steel,frame)
+
+# Representative Olympia letter-spacing train. Both inputs bear on the
+# transverse bail. The carriage rack and pinion share a pitch of .0254.
+ub=pivot("HildaUniversalBar",(0,.69,.32),frame)
+rod("Universal contact rail",(-1.28,.77,.301),(1.28,.77,.301),.018,brass,ub)
+for x in (-1.27,1.27):
+    rod("Universal bail arm",(x,.69,.32),(x,.77,.301),.015,barsteel,ub)
+space_link=pivot("HildaSpaceTrip",(1.23,-.35,.28),frame)
+rod("Spacebar escapement lever",(1.23,-1.37,.30),(1.23,.77,.285),.014,steel,space_link)
+rod("Universal trip finger",(.315,.77,.301),(.315,.954,.325),.014,barsteel,ub)
+rod("Trip finger roller",(.299,.954,.325),(.331,.954,.325),.013,brass,ub)
+pitch=.0254
+teeth=20
+pinion_radius=pitch*teeth/math.tau
+wheel=pivot("HildaEscapeWheel",(.27,1.02,.52),frame)
+def tooth_wheel(name,y,width,radius,tip):
+    rings=[]
+    for face_y in (y-width/2,y+width/2):
+        ring=[]
+        for t in range(teeth):
+            for fraction,r in ((0,radius),(.32,tip),(.56,tip),(.95,radius)):
+                angle=math.tau*(t+fraction)/teeth
+                ring.append((.27+r*math.sin(angle),face_y,.52+r*math.cos(angle)))
+        rings.append(ring)
+    return skin(name,rings,steel,wheel)
+tooth_wheel("Escapement star wheel",.96,.031,.102,.123)
+tooth_wheel("Carriage rack pinion",1.06,.03,pinion_radius-.006,pinion_radius+.006)
+rod("Escapement spindle",(.27,.925,.52),(.27,1.10,.52),.027,brass,wheel)
+rack=pivot("HildaCarriageRack",(0,1.06,.52+pinion_radius),car)
+# The cut edge is one continuous mesh along the carriage.
+edge=[]
+for t in range(-65,65):
+    for f,h in ((0,.006),(.35,-.006),(.55,-.006),(.92,.006)):
+        edge.append(((t+f)*pitch,.52+pinion_radius+h))
+edge.extend([(65*pitch,.52+pinion_radius+.029),(-65*pitch,.52+pinion_radius+.029)])
+skin("Toothed carriage rack",[[(x,y,z) for x,z in edge] for y in (1.04,1.08)],dark,rack)
+support=pivot("HildaDogBracket",(.27,1.0,.40),frame)
+bracket=[(.158,.328),(.382,.328),(.382,.372),(.325,.398),
+         (.307,.527),(.295,.547),(.247,.547),(.234,.522),(.214,.393),(.158,.372)]
+skin("Escapement rocker mounting plate",[[(x,y,z) for x,z in bracket] for y in (.990,1.004)],barsteel,support,.003)
+rod("Pinion shaft bronze bearing",(.27,.986,.52),(.27,1.011,.52),.034,brass,support,20)
+for label,side in (("Holding",1),("Receiving",-1)):
+    x=.27+side*.085
+    dog=pivot("Hilda"+label+"Dog",(x,.96,.35),frame)
+    # Forged dog with a narrow working face. Each nose reaches the
+    # same radius at a half-integral number of teeth from the other.
+    outline=[(.103,.340),(.098,.367),(.063,.402),(.049,.412),
+             (.044735,.412),(.045,.403),(.061,.380),(.068,.346),(.078,.332)]
+    skin(label+" escapement dog",[[ (.27+side*dx,y,z) for dx,z in outline ]
+                                 for y in (.945,.973)],steel,dog,.0012)
+    if label == "Holding":
+        rod("Holding dog trip heel",(x,.96,.35),(.315,.96,.35),.012,barsteel,dog)
+    rod(label+" dog bearing",(x,.930,.35),(x,1.006,.35),.016,brass,support,20)
+    rod(label+" pivot screw head",(x,.925,.35),(x,.931,.35),.019,dark,support,20)
+    box(label+" pivot screw slot",(x,.924,.35),(.023,.002,.003),barsteel,support,0)
+# SM9 catalogue, printed plates 10 and 14: right-side bell crank and wire
+# operate the rear pull lever and rack-space dog. Pin locations are estimated.
+crank=pivot("HildaBackspaceCrank",(1.320,.10,.36),frame)
+rod("Backspace key fulcrum pin",(1.295,.10,.36),(1.345,.10,.36),.018,brass,crank)
+rod("Backspace bell crank output",(1.320,.10,.36),(1.320,.10,.48),.017,barsteel,crank)
+wire=pivot("HildaBackspaceWire",(1.320,.10,.48),frame)
+rod("Backspace connecting wire",(1.320,.10,.48),(1.320,.79,.48),.009,steel,wire)
+rear=pivot("HildaBackspaceTransfer",(1.210,.79,.48),frame)
+rod("Backspace transfer input arm",(1.320,.79,.48),(1.210,.79,.48),.016,steel,rear)
+rod("Backspace transfer output arm",(1.210,.79,.48),(1.210,1.05,.48),.016,steel,rear)
+pull=pivot("HildaBackspacePull",(1.210,1.05,.48),frame)
+rod("Backspace pull lever",(.48,.95,.48),(1.210,1.05,.48),.017,barsteel,pull)
+rod("Backspace dog bearing arm",(.48,.95,.48),(.48,1.055,.53),.015,steel,pull)
+dog=pivot("HildaBackspaceDog",(.48,1.055,.53),pull)
+profile=[(.466,.525),(.494,.522),(.504,.575),(.515,.597),(.509,.605),(.490,.595)]
+skin("Rack space dog", [[(x,y,z) for x,z in profile] for y in (1.045,1.066)],brass,dog,.001)
+# The spring drum winds the drawband as the carriage moves left.
+drum=pivot("HildaDrawDrum",(-1.38,1.16,.47),frame)
+rod("Carriage mainspring drum",(-1.38,1.13,.47),(-1.38,1.19,.47),.085,dark,drum,36)
+rod("Drum winding index",(-1.38,1.125,.47),(-1.38,1.125,.55),.009,brass,drum)
+band=pivot("HildaDrawband",(-1.38,1.16,.555),frame)
+box("Tensioned carriage drawband",(-.01,1.16,.555),(2.74,.027,.007),barsteel,band,0)
+box("Drawband carriage anchor",(1.36,1.16,.555),(.04,.055,.04),brass,car)
 
 # Carriage left end and return handpiece: compare owner photos 02, 12 and 19.
 # Fixed shaft coordinates also register the runtime paper wrap to the platen.
@@ -557,7 +888,23 @@ for i in range(81):
     box("Pitch index",(x,1.329,1.342-h/2),(.0035,.003,h),dark,car,0)
     if i%10==0:
         text("Carriage scale "+str(i),str(i),(x,1.327,1.284),.032,black,car,math.pi/2)
-rod("Paper bail",(-1.38,.982,1.27),(1.38,.982,1.27),.014,steel,car)
+# The two rubber riders in owner photo 23 sit on a common bright bar.
+# Seat their treads tangent to the platen at rest, with independent X travel.
+bail_y = .982
+bail_z = axle_z + math.sqrt((.12+.05)**2 - (bail_y-axle_y)**2)
+bail = pivot("HildaPaperBail",(0,1.19,1.115),car)
+rod("HildaBailRod",(-1.39,bail_y,bail_z),(1.39,bail_y,bail_z),.014,steel,bail,24)
+# Olympia's early SM diagram locates the thumb lever between the right knob
+# and the paper-release and all-clear controls at the rear of this cheek.
+release=pivot("HildaCarriageRelease",(1.533,1.239,1.196),car)
+rod("Right carriage release hinge",(1.477,1.239,1.196),(1.575,1.239,1.196),.025,barsteel,car,24)
+skin("Formed right carriage release thumbpiece",[
+    [(x,y+k,z) for x,z in ((1.526,1.205),(1.607,1.216),(1.657,1.251),
+                          (1.650,1.272),(1.596,1.241),(1.523,1.225))]
+    for y,k in ((1.103,0),(1.103,.131))],steel,release,.005)
+all_clear=pivot("HildaTabClearAll",(1.56,1.338,1.217),car)
+rod("Right-end tabulator clearance axle",(1.526,1.338,1.217),(1.654,1.338,1.217),.017,barsteel,all_clear,20)
+box("Right-end tabulator clearance paddle",(1.647,1.338,1.192),(.061,.069,.101),ivory,all_clear,.012)
 for s,side in ((-1,"Left"),(1,"Right")):
     x=s*1.48
     # Rear folded carriage cheek tapers to a downward ear around the spindle.
@@ -575,11 +922,25 @@ for s,side in ((-1,"Left"),(1,"Right")):
                   (1.789,.124,0,1),(1.792,.096,0,1)]
     turned("HildaPlatenKnob"+side,[(s*x,r,d,m) for x,r,d,m in knob_profile],roll,
            [ivory,sage],240,(0,1,1,0))
-    rod("Bail roller",(s*.55,.982,1.27),(s*.71,.982,1.27),.05,rubber,car,24)
-    rod("Bail hinge arm",(s*1.39,.982,1.27),(s*1.39,1.19,1.115),.015,steel,car)
-    box("Margin stop",(s*.99,1.36,1.355),(.075,.105,.044),barsteel,car)
-    mesh(side+" margin pointer",[(s*.99,1.306,1.371),(s*.99-.014,1.306,1.351),
-                                (s*.99+.014,1.306,1.351)],[(0,1,2)],red,car)
+    center=s*.63
+    rider=pivot("HildaBailRoller"+side,(center,bail_y,bail_z),bail)
+    tread=rod(side+" bail rubber tread",(center-.077,bail_y,bail_z),
+              (center+.077,bail_y,bail_z),.05,rubber,rider,40)
+    soften(tread,.005)
+    rod(side+" bail rider sleeve",(center-.085,bail_y,bail_z),
+        (center+.085,bail_y,bail_z),.022,barsteel,rider,32)
+    rod(side+" bail arm",(s*1.39,bail_y,bail_z),(s*1.39,1.19,1.115),.015,steel,bail)
+    rod(side+" bail hinge stud",(s*1.369,1.19,1.115),(s*1.48,1.19,1.115),.023,barsteel,car,24)
+    stop=pivot("HildaMarginStop"+side,(s*.99,1.36,1.355),car)
+    clasp=pivot("HildaMarginClasp"+side,(s*.99,1.366,1.372),stop)
+    box(side+" margin rider saddle",(s*.99,1.361,1.347),(.083,.108,.034),barsteel,stop,.005)
+    box(side+" margin rider fixed jaw",(s*.99,1.393,1.369),(.076,.026,.041),steel,stop,.006)
+    skin(side+" margin rider sprung jaw",[
+        [(x,y,z) for y,z in ((1.303,1.350),(1.306,1.365),(1.326,1.393),
+                              (1.349,1.393),(1.354,1.379),(1.343,1.347))]
+        for x in sorted((s*.99-.036,s*.99+.036))],steel,clasp,.004)
+    mesh(side+" margin pointer",[(s*.99,1.307,1.369),(s*.99-.013,1.306,1.352),
+                                (s*.99+.013,1.306,1.352)],[(0,1,2)],red,clasp)
 # A toothed wheel shows between the platen and the polished selector sector in 19.
 # 36 teeth approximate a half-line detent given the measured roller/pitch ratio.
 turned("HildaPlatenRatchet",[(-1.422,.135,.009,0),(-1.391,.135,.009,0)],roll,
@@ -662,10 +1023,10 @@ for a in bpy.context.screen.areas:
     if a.type=='VIEW_3D':
         space=a.spaces.active
         space.region_3d.view_perspective='CAMERA'
-        space.shading.color_type='MATERIAL'
+        space.shading.color_type='TEXTURE'
 scene.render.engine='BLENDER_WORKBENCH'
 shading=scene.display.shading
-shading.color_type='MATERIAL'
+shading.color_type='TEXTURE'
 shading.light='STUDIO'
 shading.show_shadows=True
 shading.show_cavity=True

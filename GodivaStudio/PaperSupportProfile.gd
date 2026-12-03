@@ -79,15 +79,19 @@ func prepare_leading(writer,top:float):
 	for j in LANES+1:leading.append(PackedVector2Array([EXIT_POINT]))
 	# A short typed edge stands up after the bail. Under the weight of a
 	# longer overhang the emerging leaf bows rearward over the paper table.
-	var curvature=(.52 if writer.data.paper=="Postcard" else 1.55)*smoothstep(.12,1.45,length)
+	# Quasi-static gravity load on an inextensible strip. The bending moment
+	# scales with the square of the unsupported length and its horizontal
+	# projection. Stock stiffness sets compliance; hardware constrains the
+	# resulting direction before each material-length step is integrated.
+	var compliance := .85 if writer.data.paper=="Postcard" else 2.65
 	var free_angle=PI*.5-.34
 	var full_angle=free_angle
 	for i in range(1,ceili(length/STEP)+2):
 		var exposed=maxf(0.,length-(i-1)*STEP)
 		# Taper bending toward the unloaded leading edge.
-		var bend=curvature*STEP*clampf(1.5*exposed/maxf(length,.01),.12,1.5)
-		free_angle=maxf(-1.48,free_angle-bend)
-		full_angle=maxf(-1.48,full_angle-bend)
+		var moment := minf(3.5,compliance*exposed*exposed)*STEP
+		free_angle=maxf(-1.48,free_angle-moment*cos(free_angle))
+		full_angle=maxf(-1.48,full_angle-moment*cos(full_angle))
 		var pos=leading[LANES][-1]
 		for obstacle in obstacles:
 			var d=obstacle+Vector2(.010,.003)-pos

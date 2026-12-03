@@ -35,21 +35,69 @@ static func stroke(desk,label:String,complete:bool):
 	var m=desk.machine
 	var w=desk.writer
 	var count=w.data.events.size()
+	var column=w.data.col
 	var key:String=m.action_grabs.paths[label].key
-	var cap=m.groups[m.key_grabs.cap_groups[key]]
-	var rest:Transform3D=cap.transform
+	var train=m.key_action.tracks[key].keys()
+	train.append("bar:"+key)
+	var rest={}
+	for part in train:rest[part]=m.groups[part].transform
+	var trip="key_action:Common trip | left contact arc"
+	var pushrod="key_action:Common trip | long pushrod"
+	var dog_rocker=m.key_action.tracks["@trip"].keys().filter(func(part):return "dog rocker" in part)[0]
+	var wheel="carriage_control:escape wheel"
+	var wheel_rest:Basis=m.groups[wheel].basis
+	var carriage_rest:float=m.travel
+	var trip_rest:Transform3D=m.groups[trip].transform
+	var pushrod_rest:Transform3D=m.groups[pushrod].transform
+	var rocker_rest:Transform3D=m.groups[dog_rocker].transform
 	var captured=grab(m,label)
 	desk.check(captured,label+" wins pointer picking")
 	if not captured:return
 	pull(m,.52)
-	desk.check(not cap.transform.is_equal_approx(rest) and m.action_grabs.depth>.35 and m.action_grabs.depth<.7,label+" drives the linked key through partial travel")
-	desk.check(w.data.events.size()==count,label+" partial stroke leaves the page alone")
+	desk.check(m.action_grabs.depth>.35 and m.action_grabs.depth<.7,label+" reaches partial travel")
+	for part in train:
+		desk.check(not m.groups[part].transform.is_equal_approx(rest[part]),label+" moves "+part+" at partial travel")
+	desk.check(m.groups[trip].transform.is_equal_approx(trip_rest),label+" leaves the trip at rest at mid-stroke")
+	desk.check(m.ribbon_rig.last_pose.w>.35 and m.ribbon_rig.last_pose.w<.7,label+" raises the ribbon partway with the bar")
+	desk.check(w.data.events.size()==count and w.data.col==column,label+" partial stroke leaves the page and column alone")
+	pull(m,.96)
+	desk.check(not m.groups[trip].transform.is_equal_approx(trip_rest) and not m.groups[pushrod].transform.is_equal_approx(pushrod_rest) and not m.groups[dog_rocker].transform.is_equal_approx(rocker_rest),label+" picks up the trip blade, pushrod and dog rocker near impact")
+	desk.check(w.data.events.size()==count and w.data.col==column,label+" approaches without printing or completing a letter-space")
 	if complete:
 		pull(m,1.)
-		pull(m,.98)
+		desk.check(w.data.events.size()==count+1 and w.data.events.back().key=="L" and w.data.events.back().glyph=="l" and w.data.events.back().col==column,label+" prints the lowercase L face in the starting column")
+		pull(m,.96)
+		pull(m,1.)
 	release(m)
-	desk.check(w.data.events.size()==count+int(complete),label+" produces exactly the intended number of strikes")
-	desk.check(cap.transform.is_equal_approx(rest),label+" releases its linked key to rest")
+	desk.check(w.data.events.size()==count+int(complete) and w.data.col==column+int(complete),label+" produces one impression and one letter-space per full stroke")
+	var tooth_angle=absf(float(m.carriage_rig.spec.rollers[wheel][3]))
+	var rotation=wheel_rest.get_rotation_quaternion().angle_to(m.groups[wheel].basis.get_rotation_quaternion())
+	desk.check(absf(rotation-tooth_angle*int(complete))<.001 and absf(m.travel-carriage_rest+m.carriage_rig.PITCH*int(complete))<.001,label+" settles the wheel and carriage by one tooth and pitch per full stroke")
+	for part in train:
+		desk.check(m.groups[part].transform.is_equal_approx(rest[part]),label+" returns "+part+" to rest")
+	desk.check(m.groups[trip].transform.is_equal_approx(trip_rest) and m.groups[pushrod].transform.is_equal_approx(pushrod_rest) and m.groups[dog_rocker].transform.is_equal_approx(rocker_rest),label+" returns the shared trip to rest")
+	desk.check(is_zero_approx(m.ribbon_rig.last_pose.w),label+" lets the vibrator return")
+
+static func keyboard_pair(desk):
+	var w=desk.writer
+	var m=desk.machine
+	var count=w.data.events.size()
+	var column=w.data.col
+	var rest:Transform3D=m.groups["bar:L"].transform
+	for code in [KEY_L,KEY_1]:
+		var e=InputEventKey.new()
+		e.keycode=code;e.physical_keycode=code;e.unicode=108 if code==KEY_L else 49;e.pressed=true
+		desk._input(e)
+		m._process(.025)
+		desk.check(not m.groups["bar:L"].transform.is_equal_approx(rest),"keyboard l and 1 both swing the L bar")
+		e.pressed=false
+		desk._input(e)
+		m._process(.5)
+		desk.check(m.groups["bar:L"].transform.is_equal_approx(rest),"keyboard stroke returns the L bar to its basket")
+	desk.check(w.data.events.size()==count+2 and w.data.col==column+2,"keyboard l and 1 advance exactly one space each")
+	for i in range(count,w.data.events.size()):
+		var mark:Dictionary=w.data.events[i]
+		desk.check(mark.key=="L" and mark.glyph=="l" and mark.col==column+i-count,"keyboard l and 1 use the same lowercase face on adjacent columns")
 
 static func guide(desk,cancelled:=false):
 	var m=desk.machine
@@ -202,8 +250,11 @@ static func run(desk):
 	desk.sync()
 	m._process(.5)
 	stroke(desk,"Typebar L",false)
+	stroke(desk,"Typebar L",true)
 	stroke(desk,"Draw link L",true)
 	stroke(desk,"Sublever L",false)
+	stroke(desk,"Sublever L",true)
+	keyboard_pair(desk)
 	guide(desk)
 	jam(desk,true)
 	jam(desk,false)

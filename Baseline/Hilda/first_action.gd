@@ -72,6 +72,10 @@ func run():
 	click.shift_pressed=true
 	click.position=pixel * hilda.machine.size / Vector2(hilda.machine.view.size)
 	hilda.machine._gui_input(click)
+	check(hilda.writer.data.events.is_empty(),"Holding the cap has yet to strike")
+	click = click.duplicate()
+	click.pressed = false
+	hilda.machine._gui_input(click)
 	check(hilda.writer.data.events.size()==1,"Click hit the imported H keycap")
 	hilda.switch_machine("godiva")
 	await scene_ready()

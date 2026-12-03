@@ -3,6 +3,9 @@ extends RefCounted
 const SWATCHES=["Stencil","Blue","Yellow","Red"]
 const MODES=["Stencil","Black","Split","Red"]
 const STRIKE_DEPTH=.94
+const PRINT_DEPTH=.99
+const LATCH_LIFT_TRIP=.20
+const SHIFTERS=["Left shift","Right shift","Shift lock"]
 const DEAD_ZONE=3.
 const DWELL=.18
 const SLUG="Jammed typebar "
@@ -26,6 +29,10 @@ var pointer_strength=-1.
 var travel_velocity=preload("res://TravelVelocity.gd").new()
 var ribbon_handle=""
 var cap_groups={}
+var shift_faces={}
+var lifting_latch=false
+var latch_clearance=0.
+var shift_drag_vector=Vector2.DOWN*30.
 var service_tracks={}
 var service_prevs={}
 var service_recovery={}
@@ -110,7 +117,39 @@ func screen(world:Vector3)->Vector2:return m.camera.unproject_position(world)
 func guide_exposed()->bool:
 	return m.cut or (m.get("hood_grab")!=null and m.hood_grab.lift>.25)
 
+func locked_shift_surface(pos:Vector2)->Dictionary:
+	var origin=m.camera.project_ray_origin(pos)
+	var ray=m.camera.project_ray_normal(pos)
+	var nearest=INF
+	var selected=""
+	for label in SHIFTERS:
+		var group=cap_groups.get(label,"")
+		if not m.groups.has(group):continue
+		var cap:Node3D=m.groups[group]
+		if not cap.is_visible_in_tree():continue
+		var local=cap.to_local(origin)
+		var direction=cap.global_basis.inverse()*ray
+		if m.parts[group].get_aabb().intersects_ray(local,direction)==null:continue
+		if not shift_faces.has(group):shift_faces[group]=m.parts[group].get_faces()
+		var faces:PackedVector3Array=shift_faces[group]
+		for i in range(0,faces.size(),3):
+			var hit=Geometry3D.ray_intersects_triangle(local,direction,faces[i],faces[i+1],faces[i+2])
+			if hit==null:continue
+			var distance=origin.distance_to(cap.to_global(hit))
+			if distance<nearest:
+				nearest=distance
+				selected=label
+	if selected=="":return {}
+	var mask=m.action_grabs.FIXED_LAYER
+	if not m.cut:mask|=m.action_grabs.COVER_LAYER|m.bottom_panels.LAYER
+	var barrier=PhysicsRayQueryParameters3D.create(origin,origin+ray*maxf(0.,nearest-.003),mask)
+	if not m.world.get_world_3d().direct_space_state.intersect_ray(barrier).is_empty():return {}
+	return {"label":selected,"distance":0.,"tip":"Lift the latched key to release Shift Lock"}
+
 func pick(pos:Vector2,radius:float)->Dictionary:
+	if m.writer.data.locked:
+		var surface=locked_shift_surface(pos)
+		if not surface.is_empty():return surface
 	var best=""
 	var limit=radius
 	for key in m.keys:
@@ -136,6 +175,7 @@ func pick(pos:Vector2,radius:float)->Dictionary:
 	if best=="":return {}
 	var tip="Press "+best+" or drag down to feel the key travel"
 	if best.begins_with(SLUG):tip="Pull the caught typebar back toward its basket"
+	elif best in SHIFTERS and m.writer.data.locked:tip="Lift the latched key to release Shift Lock"
 	elif best=="Shift lock":tip="Drag to the end of travel to latch the basket"
 	elif best in ["Left shift","Right shift"]:tip="Hold to shift, or drag to move the basket through its travel"
 	elif best=="⇄":tip="Hold for margin override or press to release caught typebars"
@@ -175,7 +215,7 @@ func reset_default(label:String):
 	elif label.begins_with("Ribbon guide "):d.direction=1
 	elif label=="Touch regulator":d.touch_regulator=1
 	elif label in ["Left shift","Right shift","Shift lock"]:
-		if label=="Shift lock" or label==m.writer.machine_profile.keyboard.SHIFT_RELEASE_KEY:d.locked=false
+		if label=="Shift lock" or label in m.writer.machine_profile.keyboard.SHIFT_RELEASE_KEYS:d.locked=false
 		desk.shift_mouse=false
 		m.key_latched=false
 	elif label=="⇄":
@@ -206,7 +246,14 @@ func begin(label:String,pos:Vector2,shifted_input:bool):
 		grabbed_bar_point=tip*share
 	elif holding_shifter():
 		shift_was_locked=m.writer.data.locked
+		lifting_latch=false
+		latch_clearance=0.
 		m.clicked_shift=shift_side()
+		var rest=m.vec(m.keys[held])
+		var frames=m.shared_shift_tracks[cap_groups[held]]
+		var axis=screen(frames[1]*rest)-screen(rest)
+		if axis.length()<3.:axis=Vector2.DOWN
+		shift_drag_vector=axis.normalized()*maxf(30.,axis.length())
 	elif held=="⇄":
 		desk.press_margin_release()
 		m.tap_margin_key()
@@ -228,7 +275,7 @@ func set_shift_depth(amount:float):
 	sample_depth()
 	if committed or depth<STRIKE_DEPTH:return
 	committed=true
-	if (held=="Shift lock" and not m.writer.data.locked) or (held==m.writer.machine_profile.keyboard.SHIFT_RELEASE_KEY and shift_was_locked and m.writer.data.locked):
+	if (held=="Shift lock" and not m.writer.data.locked) or (held in m.writer.machine_profile.keyboard.SHIFT_RELEASE_KEYS and shift_was_locked and m.writer.data.locked):
 		pointer_strength=measured_strength() if moved else -1.
 		m.operated.emit(held,false)
 		pointer_strength=-1.
@@ -390,25 +437,40 @@ func drag(pos:Vector2):
 	if held.begins_with(SLUG):
 		drag_bar(pos)
 	elif holding_shifter():
-		var rest=m.vec(m.keys[held])
-		var frames=m.shared_shift_tracks[cap_groups[held]]
-		var axis=screen(frames[1]*rest)-screen(rest)
-		if axis.length()<3.:axis=Vector2.DOWN
-		set_shift_depth((pos-start).dot(axis.normalized())/maxf(30.,axis.length()))
+		var travel=(pos-start).dot(shift_drag_vector)/shift_drag_vector.length_squared()
+		if shift_was_locked and (travel<0. or lifting_latch):
+			if not committed:
+				latch_clearance=clampf(-travel/LATCH_LIFT_TRIP,0.,1.)
+				depth=1.-latch_clearance*.07
+			if not committed and -travel>=LATCH_LIFT_TRIP:
+				lifting_latch=true
+				committed=true
+				desk.shift_mouse=false
+				m.key_latched=false
+				if m.writer.data.locked:desk.toggle_shift_lock()
+			if lifting_latch:
+				depth=.93*clampf((1.+travel)/(1.-LATCH_LIFT_TRIP),0.,1.)
+				sample_depth()
+		else:
+			latch_clearance=0.
+			set_shift_depth(travel)
 	elif is_key():
 		var axis=screen(point(held)+Vector3.DOWN*.065)-screen(point(held))
 		var span=maxf(30.,axis.length()*2.4)
 		depth=clampf((pos-start).dot(axis.normalized())/span,0.,available_key_travel())
 		sample_depth()
 		if depth<=.04:committed=false
-		elif depth>=(space_trip if held=="Space" else STRIKE_DEPTH):commit()
+		else:
+			var threshold=space_trip if held=="Space" else STRIKE_DEPTH
+			if m.writer.meta.bars.has(held):threshold=PRINT_DEPTH
+			if depth>=threshold:commit()
 	elif not shifted() and held!="⇄":
 		set_detent(pos)
 
 func finish(cancelled:bool):
 	if held=="":return
 	if holding_shifter():
-		if not cancelled and not moved and not committed and not used_shift:
+		if not cancelled and not moved and not committed and not used_shift and not shift_was_locked:
 			set_shift_depth(1.)
 			if shifted() and not shift_was_locked and elapsed<DWELL:m.operated.emit(held,shifted_click)
 	elif held=="⇄":
@@ -492,7 +554,7 @@ func free_jam():
 
 func update(dt:float):
 	elapsed+=dt
-	if holding_shifter() and not moved:set_shift_depth(elapsed/DWELL)
+	if holding_shifter() and not moved and not shift_was_locked:set_shift_depth(elapsed/DWELL)
 	if is_key():
 		# A stationary finger takes up the key's free play. A short click
 		# prints on release; a drag follows its measured travel to contact.
