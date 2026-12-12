@@ -10,7 +10,7 @@ I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her ke
 
 Open `GodivaStudio/project.godot` with Godot **4.4.1** and press **F6** with the desk scene open, or **F5** to run the project. The project includes all three runtime models and the imported source assets Godot needs. Initial import builds the local cache. Blender is optional.
 
-Choose **Machines → Hilda**, then **Open cover** and **Type pangram**. You can type, click a cap, hold Shift for its other face, or open **Key guide**. The **Olympia layout** maps physical computer key positions to Hilda’s photographed caps. Ctrl+Alt+Shift with Q, H, T or P gives ¼, ½, ¾ or ¢. Godiva has her own bindings under **Machine controls**. Each desk keeps its mounted draft. Finished sheets can be read on Godiva and Hilda.
+Choose **Machines → Hilda**, then **Open cover** and **Type pangram**. You can type, click a cap, hold Shift for its other face, or open **Key guide**. The **Olympia layout** maps physical computer key positions to Hilda’s photographed caps. Ctrl+Alt+Shift with Q, H, T or P gives ¼, ½, ¾ or ¢. Godiva has her own bindings under **Machine controls**. Each desk keeps its mounted draft. Godiva and Hilda share a finished-sheet stack. Serena keeps her own stack.
 
 [Full Olympia keyboard proof](docs/Keyboard%20proof.png) · [Hilda’s recorded strikes](docs/Recorded%20strikes.md)
 
@@ -20,7 +20,7 @@ To register a form between lines, Ctrl-drag Hilda’s left platen knob or drag i
 
 Use the paper rest control below Hilda’s desk to fold, raise, or extend the graduated support. The mounted sheet follows it as it rises. [Hilda’s revised ivory cover and extended paper rest](docs/Hilda%20paper%20support.png)
 
-On Godiva and Hilda, **Ctrl+.** clears all tab stops, **Ctrl+=** sets a stop at the current column, and **Ctrl+-** clears that stop. Press **Tab** between entries to type aligned columns. You can also click Hilda’s **set** and **clear** keys beside the spacebar and her **TAB** key at the top right. [Hilda’s typed table](docs/Tab%20stop%20proof.png)
+On Godiva and Hilda, **Ctrl+.** clears all tab stops, **Ctrl+=** sets a stop at the current column, and **Ctrl+-** clears that stop. Press **Tab** between entries to type aligned columns. You can also click Hilda’s **set** and **clear** keys beside the spacebar and her **TAB** key at the top right. [Hilda’s typed table](docs/Tab%20stop%20proof.png) On Serena, use **Ctrl+=** to set a stop and **Ctrl+-** to operate the clear control.
 
 ## Paper and margins
 
