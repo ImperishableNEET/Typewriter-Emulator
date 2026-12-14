@@ -19,6 +19,7 @@ var cursor := -600.0
 var anchor := -600
 var active_line := 0.0
 var paper_loaded := true
+var postcard := false
 var paper_offset := 0.0
 var paper_skew := 0.0
 var paper_grip_registration := Vector2.ZERO
@@ -46,7 +47,13 @@ func _draw():
 	if not paper_loaded:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#343f41"))
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#f3ead7"))
+	var pivot := Vector2(x_on_paper(0.0) + paper_offset * Ink.PIXELS_PER_CM * DISPLAY_SCALE,
+		BASELINE - active_line * Ink.LINE_PIXELS * DISPLAY_SCALE)
+	pivot += Vector2(paper_grip_registration.x, -paper_grip_registration.y) * Ink.PIXELS_PER_CM * DISPLAY_SCALE
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#343f41"))
+	draw_set_transform(pivot, paper_skew, Vector2.ONE * DISPLAY_SCALE)
+	draw_rect(Rect2(Ink.stock_bounds(postcard)), Color("#f3ead7"))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	draw_line(Vector2(0, BASELINE + 1), Vector2(size.x, BASELINE + 1), Color("#d7cdb7"))
 	var font := ThemeDB.fallback_font
 	var first := floori(anchor / 120.0)
@@ -54,11 +61,8 @@ func _draw():
 		var x := x_on_paper(inch * 120)
 		draw_line(Vector2(x, 45), Vector2(x, 53), Color("#9c927e"))
 		draw_string(font, Vector2(x - 5, 36), "%d" % (inch + 5), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
-	paper_ink.update(marks, atlas, glyphs, source_baseline, inferred_glyphs)
+	paper_ink.update(marks, atlas, glyphs, source_baseline, inferred_glyphs, postcard)
 	if paper_ink.texture:
-		var pivot := Vector2(x_on_paper(0.0) + paper_offset * Ink.PIXELS_PER_CM * DISPLAY_SCALE,
-			BASELINE - active_line * Ink.LINE_PIXELS * DISPLAY_SCALE)
-		pivot += Vector2(paper_grip_registration.x, -paper_grip_registration.y) * Ink.PIXELS_PER_CM * DISPLAY_SCALE
 		draw_set_transform(pivot, paper_skew, Vector2.ONE * DISPLAY_SCALE)
 		var top_left := Vector2(paper_ink.left_pixel, paper_ink.first_line * Ink.LINE_PIXELS - source_baseline)
 		draw_texture_rect(paper_ink.texture, Rect2(top_left, paper_ink.texture.get_size()), false)

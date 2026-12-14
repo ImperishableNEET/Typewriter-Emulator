@@ -26,6 +26,7 @@ static func save_file(path: String, mechanism: Cycle, finished_pages: Array[Stri
 	var state := {}
 	for field in FLAGS + FLOAT_FIELDS + INTEGER_FIELDS + REGISTRATION_DEFAULTS.keys() + ADJUSTMENT_DEFAULTS.keys():
 		state[field] = mechanism.get(field)
+	state.postcard = mechanism.postcard
 	state.tab_rack = "universal"
 	state.tab_stops = mechanism.tab_stops
 	state.impressions = mechanism.impressions
@@ -73,6 +74,7 @@ static func load_file(path: String, mechanism: Cycle, finished_pages: Array[Stri
 		if mark.has("media_step"):
 			mark.media_step = int(mark.media_step)
 			mark.media_track = int(mark.media_track)
+	mechanism.postcard = state.get("postcard", false)
 	mechanism.paper_flex_state = state.get("paper_flex_state", {})
 	mechanism.impressions.assign(state.impressions)
 	mechanism.active.clear()
@@ -109,6 +111,8 @@ static func read_document(path: String) -> Dictionary:
 	return document if valid_state(document.state) else {}
 
 static func valid_state(state: Dictionary) -> bool:
+	if not state.get("postcard", false) is bool:
+		return false
 	if state.has("paper_flex_state") and not PaperFlex.valid_state(state.paper_flex_state):
 		return false
 	var edge: Variant = state.get("paper_edge_guide", 0.0)
@@ -210,32 +214,4 @@ static func valid_page_size(width: int, height: int) -> bool:
 	return width > 0 and height > 0 and width <= MAX_PAGE_DIMENSION and height <= MAX_PAGE_DIMENSION and width * height <= MAX_PAGE_PIXELS
 
 static func write_with_backup(path: String, contents: String, preserve_backup := false) -> bool:
-	var target := ProjectSettings.globalize_path(path)
-	var pending := target + ".tmp"
-	var backup := target + ".bak"
-	var file := FileAccess.open(pending, FileAccess.WRITE)
-	if file == null:
-		return false
-	file.store_string(contents)
-	file.flush()
-	var write_error := file.get_error()
-	file.close()
-	if write_error != OK:
-		DirAccess.remove_absolute(pending)
-		return false
-	# Stage the previous primary, then publish the replacement before rotating
-	# the recovery copy. An interruption leaves a primary or recovery file.
-	var backup_pending := backup + ".tmp"
-	var has_primary := not preserve_backup and FileAccess.file_exists(target)
-	if has_primary and DirAccess.copy_absolute(target, backup_pending) != OK:
-		DirAccess.remove_absolute(backup_pending)
-		DirAccess.remove_absolute(pending)
-		return false
-	if DirAccess.rename_absolute(pending, target) != OK:
-		DirAccess.remove_absolute(pending)
-		if has_primary:
-			DirAccess.remove_absolute(backup_pending)
-		return false
-	if has_primary and DirAccess.rename_absolute(backup_pending, backup) != OK:
-		DirAccess.remove_absolute(backup_pending)
-	return true
+	return preload("res://SessionStorage.gd").write_with_backup(path, contents, preserve_backup)

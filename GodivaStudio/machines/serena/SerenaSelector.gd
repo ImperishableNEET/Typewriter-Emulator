@@ -8,6 +8,21 @@ const ROTATE_LATCHES := [[], ["r1"], ["r2"], ["r1", "r2"], ["r2", "r2a"], ["r1",
 const POSITIVE_LATCHES := ["t1", "t2", "r2a", "r1", "r2"]
 const NEGATIVE_FIVE := "neg5"
 
+## Illustrative take-up limit in teeth per normalized cycle. No measured spring response.
+const SLOW_TAKEUP_RATE := 9.0
+const TAKEUP_SAMPLES := 48
+
+static func slow_takeup(rotate_steps: int, phase: float, timing: Dictionary) -> float:
+	var head := 0.0
+	var previous := 0.0
+	# Recompute on a fixed grid so scrubbing gives the same answer in either direction.
+	for sample in range(1, ceili(phase * TAKEUP_SAMPLES) + 1):
+		var at := minf(phase, float(sample) / TAKEUP_SAMPLES)
+		var command := rotate_steps * positive_bail_at(at, timing)
+		head = maxf(command, head - SLOW_TAKEUP_RATE * (at - previous))
+		previous = at
+	return head
+
 static func encode(tilt: int, rotate: int) -> Dictionary:
 	var positive_steps := rotate
 	if rotate < 0:
@@ -65,7 +80,7 @@ static func pose(key: String, code: Dictionary, at: float, timing: Dictionary) -
 	state.interposer_down = restoring
 	state.interposer_forward = setting * restoring
 	state.common_bail = restoring
-	state.positive_bail = stroke(at, select_start, timing.select_end, restore, 1.0)
+	state.positive_bail = positive_bail_at(at, timing)
 	# The working latch settings persist past keyboard storage release while their bails are active.
 	var latch_setting := setting * (1.0 - smoothstep(restore, 1.0, at))
 	var lugs: Dictionary = code.lugs
@@ -93,6 +108,9 @@ static func pose(key: String, code: Dictionary, at: float, timing: Dictionary) -
 	state.rotate_negative = 5.0 * state.negative_bail
 	state.rotate_output = state.rotate_positive - state.rotate_negative
 	return state
+
+static func positive_bail_at(at: float, timing: Dictionary) -> float:
+	return stroke(at, timing.select_start, timing.select_end, timing.restore, 1.0)
 
 static func stroke(at: float, rise: float, peak: float, fall: float, rest: float) -> float:
 	return smoothstep(rise, peak, at) * (1.0 - smoothstep(fall, rest, at))

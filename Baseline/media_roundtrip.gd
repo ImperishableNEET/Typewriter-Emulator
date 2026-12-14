@@ -1,6 +1,8 @@
 extends SceneTree
 ## Run seed and reopen as separate Godot processes with the same isolated APPDATA.
 const Slack := preload("res://machines/RibbonSlack.gd")
+const SerenaPage := preload("res://machines/serena/SerenaPage.gd")
+const Shelf := preload("res://machines/MachineShelf.gd")
 const CHECKPOINT := "user://media-roundtrip-test.json"
 var failures := 0
 
@@ -50,6 +52,46 @@ func capture(desk, machine: String) -> Dictionary:
 		saved.usage = desk.writer.data.wear.duplicate()
 	return saved
 
+func draft_hash(desk, machine: String) -> String:
+	var image: Image
+	if machine == "serena":
+		image = SerenaPage.render(desk.sheet, desk.mechanism.impressions)
+	else:
+		image = desk.writer.export_image(false)
+	return image.save_png_to_buffer().hex_encode().sha256_text()
+
+func finished_hashes(desk, machine: String) -> Dictionary:
+	var result := {}
+	if machine == "serena":
+		result[machine] = []
+		for page in desk.archive:
+			result[machine].append(str(page).sha256_text())
+	else:
+		for page in desk.writer.data.finished_pages:
+			var owner: String = page.get("machine_id", "godiva")
+			if not result.has(owner):
+				result[owner] = []
+			result[owner].append(str(page.impression_png).sha256_text())
+	return result
+
+func verify_manual_recovery(writer, id: String):
+	var fixture := "user://recovery-%s.godiva" % id
+	var backup := fixture + ".bak"
+	if not writer.save_file(backup):
+		check(false, id + " writes a recovery fixture")
+		return
+	var good_bytes := FileAccess.get_file_as_bytes(backup)
+	var broken := FileAccess.open(fixture, FileAccess.WRITE)
+	broken.store_string("incomplete autosave")
+	broken.close()
+	var saved_hash: String = writer.export_image(false).save_png_to_buffer().hex_encode().sha256_text()
+	check(writer.load_autosave(fixture), id + " can recover from a bad primary")
+	check(writer.export_image(false).save_png_to_buffer().hex_encode().sha256_text() == saved_hash,
+		id + " backup restores the original draft pixels")
+	check(writer.save_file(fixture), id + " writes the first autosave after recovery")
+	check(FileAccess.get_file_as_bytes(backup) == good_bytes, id + " preserves the known-good backup")
+	check(writer.load_file(fixture), id + " can reopen the repaired primary")
+
 func verify(a: Variant,b: Variant) -> bool:
 	if a is Array and b is Array:
 		if a.size()!=b.size(): return false
@@ -96,10 +138,16 @@ func run():
 			quit(1)
 			return
 		expected=loaded
-	change_scene_to_file("res://Desk.tscn")
+	change_scene_to_file(ProjectSettings.get_setting("application/run/main_scene"))
 	await ready_frames()
-	for id in ["godiva","hilda","serena"]:
+	var order := ["godiva", "hilda", "serena"] if fresh else ["serena", "godiva", "hilda"]
+	for index in order.size():
+		var id: String = order[index]
 		var desk = current_scene
+		if desk == null or desk.scene_file_path != Shelf.scene_for(id):
+			push_error("Expected %s after starting or switching desks" % id)
+			quit(1)
+			return
 		if fresh:
 			if id == "serena":
 				desk.set_motor_power(true)
@@ -107,19 +155,47 @@ func run():
 					desk.strike_key(key)
 					desk.mechanism.tick(1.)
 				desk.refresh_display()
+				desk.finish_sheet()
+				desk.mechanism.set_bail_open(true)
+				desk.load_blank_sheet()
+				desk.mechanism.set_bail_open(false)
+				desk.strike_key("t")
+				desk.mechanism.tick(1.0)
+				desk.refresh_display()
 				loosen(desk,id,2,2.)
 				loosen(desk,id,7,1.6)
 			else:
 				desk.writer.data.direction = -1 if id=="hilda" else 1
 				desk.writer.action("m",1000)
+				if id == "hilda":
+					desk.stack_sheet()
+					desk.stack_sheet()
+				else:
+					check(desk.finish_page(), id + " finished its first sheet")
+					desk.load_next_sheet()
+				desk.writer.action("h" if id == "hilda" else "g", 1100)
 				loosen(desk,id,1 if id=="godiva" else 3,.3)
 			expected[id] = capture(desk,id)
+			expected[id].draft = draft_hash(desk, id)
+			var pages := finished_hashes(desk, id)
+			check(pages.get(id, []).size() == 1, id + " has one finished page")
+			expected[id].pages = pages.get(id, [])
 			check(not expected[id].slack.is_empty(), id+" has a physical bow")
 			check(not expected[id].usage.is_empty(), id+" recorded a strike")
 		else:
-			check(verify(capture(desk,id),expected[id]), id+" restored its own spools, usage and slack in a new process")
-		if id != "serena":
-			desk.switch_machine("hilda" if id=="godiva" else "serena")
+			var restored := capture(desk, id)
+			restored.draft = draft_hash(desk, id)
+			var pages := finished_hashes(desk, id)
+			restored.pages = pages.get(id, [])
+			check(verify(restored, expected[id]), id + " restored its draft, finished page, and consumables in a new process")
+			var owners := ["serena"] if id == "serena" else ["godiva", "hilda"]
+			check(pages.size() == owners.size(), id + " has the expected page stack")
+			for owner in owners:
+				check(pages.get(owner, []) == expected[owner].pages, id + " shows the original " + owner + " finished page once")
+			if id != "serena":
+				verify_manual_recovery(desk.writer, id)
+		if index + 1 < order.size():
+			desk.switch_machine(order[index + 1])
 			await ready_frames()
 	if fresh:
 		var file := FileAccess.open(CHECKPOINT,FileAccess.WRITE)

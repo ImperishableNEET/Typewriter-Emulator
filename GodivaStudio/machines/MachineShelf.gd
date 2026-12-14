@@ -5,6 +5,33 @@ const DESKS = {
 	"hilda": ["Hilda · Olympia SM9 De Luxe", "res://machines/hilda/HildaDesk.tscn", "res://machines/hilda/Hilda.tres"],
 }
 const SERENA_SCENE := "res://machines/serena/SerenaDesk.tscn"
+const STARTUP_PREFERENCES := "user://machine-shelf.cfg"
+
+static func scene_for(id: String) -> String:
+	if id == "serena":
+		return SERENA_SCENE
+	return DESKS[id][1] if DESKS.has(id) else ""
+
+static func startup_scene() -> String:
+	var preferences := ConfigFile.new()
+	if preferences.load(STARTUP_PREFERENCES) == OK:
+		var id = preferences.get_value("desk", "last_machine", "")
+		if id is String and not scene_for(id).is_empty():
+			return scene_for(id)
+	return DESKS["godiva"][1]
+
+static func open_desk(tree: SceneTree, target: String) -> Error:
+	var path := scene_for(target)
+	if path.is_empty():
+		return ERR_INVALID_PARAMETER
+	var result := tree.change_scene_to_file(path)
+	if result == OK:
+		var preferences := ConfigFile.new()
+		preferences.set_value("desk", "last_machine", target)
+		var saved := preferences.save(STARTUP_PREFERENCES)
+		if saved != OK:
+			push_warning("Could not remember the last selected typewriter: %s" % error_string(saved))
+	return result
 
 static func selector(parent:Control, active:String, change:Callable) -> MenuButton:
 	var menu := MenuButton.new()
@@ -27,8 +54,7 @@ static func selector(parent:Control, active:String, change:Callable) -> MenuButt
 static func switch_to(desk:Control, writer, target:String) -> Error:
 	if target != "serena" and not DESKS.has(target): return ERR_INVALID_PARAMETER
 	if not writer.save_file(writer.machine_profile.autosave_path): return ERR_CANT_CREATE
-	var path: String = SERENA_SCENE if target == "serena" else DESKS[target][1]
-	return desk.get_tree().change_scene_to_file(path)
+	return open_desk(desk.get_tree(), target)
 
 static func page_identity(page:Dictionary) -> String:
 	if page.has("page_id"): return str(page.page_id)

@@ -39,6 +39,7 @@ var hand_column := 0.
 var correcting_space_held := false
 var cache := {}
 var pending_ink := {}
+var recovered_autosave := ""
 # Displacement at the type guide in machine units, with positive feed upward.
 var postcard_registration := Vector2.ZERO
 func _init(metadata,model=null):
@@ -521,8 +522,7 @@ func action(ch:String,clock:int,defer_ink:=false,analog_candidate:=false,pointer
 		e.ribbon_transfer=transfer_factor(worn)
 		e.timing_miss=timing_miss
 	if pointer_strength>=0.:e.pointer_strength=pointer_strength
-	PaperGrab.register_strike(self,e)
-	var registration := postcard_ink_offset()
+	var registration := PaperGrab.strike_registration(self,e)+postcard_ink_offset()
 	e.dx+=registration.x
 	e.dy+=registration.y
 	e.sheet_index=index
@@ -558,10 +558,12 @@ func deposit(e:Dictionary):
 	if not pending_ink.has(index):return
 	var pending: Dictionary = pending_ink[index]
 	var initial_registration: Vector2 = pending.registration
-	var registration_delta := postcard_ink_offset()-initial_registration
+	var registration_delta := PaperGrab.strike_registration(self,e)+postcard_ink_offset()-initial_registration
 	pending_ink.erase(index)
 	e.dx+=registration_delta.x
 	e.dy+=registration_delta.y
+	var paper_skew := float(data.paper_skew)
+	if not is_zero_approx(paper_skew):e.paper_skew=paper_skew
 	if e.ink != "Stencil" and ribbon_contact_shift.is_valid():
 		var shift_mm := float(ribbon_contact_shift.call())
 		if absf(shift_mm) > 0.0001:
@@ -633,23 +635,41 @@ func update_shifted_wear(e: Dictionary, provisional: String):
 func stamp(e:Dictionary,sheet:Image,copy:Image,scale:int):
 	if e.jam or e.miss:return
 	var a=mask(e.glyph,scale);var relief=mask(e.glyph,scale,true)
-	var origin=Vector2i(roundi((MARGIN+float(e.col)*PITCH+e.dx)*scale),roundi((BASE+float(e.half)*LEADING*.5-1.125*PITCH+e.dy)*scale))
+	var origin: Vector2 = Vector2((MARGIN+float(e.col)*PITCH+e.dx)*scale,(BASE+float(e.half)*LEADING*.5-1.125*PITCH+e.dy)*scale).round()
+	var skew := float(e.get("paper_skew",0.0))
+	var rotated := not is_zero_approx(skew)
+	var pivot := Vector2(.5,1.125)*PITCH*scale
+	var glyph_bounds := Rect2i(Vector2i.ZERO,a.get_size())
+	var region := Rect2(origin,Vector2(glyph_bounds.size))
+	if rotated:
+		var anchor := origin+pivot
+		region=Rect2(anchor+(-pivot).rotated(skew),Vector2.ZERO)
+		for corner in [Vector2(a.get_width(),0),Vector2(a.get_size()),Vector2(0,a.get_height())]:
+			region=region.expand(anchor+(corner-pivot).rotated(skew))
+	var bounds := Rect2i(Vector2i(region.position.floor()),Vector2i(region.end.ceil()-region.position.floor()))
+	bounds=bounds.intersection(Rect2i(Vector2i.ZERO,sheet.get_size()))
 	var shift_mm := float(e.get("ribbon_shift_mm", 0.0))
 	var px_per_mm := PITCH * scale / 2.54
 	var half_band := 6.35 * px_per_mm
 	var boundary := band_boundary(e,a.get_height(),px_per_mm)
-	for y in a.get_height():
-		var ink_present: bool = e.ink != "Stencil"
-		var red: bool = e.ink == "Red" or (e.ink == "Split" and y > a.get_height()*.44)
-		if shift_mm != 0. and ink_present:
-			ink_present = absf(y-boundary) <= half_band
-			red = y > boundary
-		for x in a.get_width():
+	for page_y in range(bounds.position.y,bounds.end.y):
+		for page_x in range(bounds.position.x,bounds.end.x):
+			var p := Vector2i(page_x,page_y)
+			var sample := Vector2(p)-origin
+			if rotated:
+				sample=pivot+(sample+Vector2(.5,.5)-pivot).rotated(-skew)
+			var xy := Vector2i(sample.floor())
+			if not glyph_bounds.has_point(xy):continue
+			var x := xy.x
+			var y := xy.y
 			var opacity=a.get_pixel(x,y).a
 			var dent=relief.get_pixel(x,y).a
 			if opacity<.002 and dent<.002:continue
-			var p=origin+Vector2i(x,y)
-			if p.x<0 or p.y<0 or p.x>=sheet.get_width() or p.y>=sheet.get_height():continue
+			var ink_present: bool = e.ink != "Stencil"
+			var red: bool = e.ink == "Red" or (e.ink == "Split" and y > a.get_height()*.44)
+			if shift_mm != 0. and ink_present:
+				ink_present = absf(y-boundary) <= half_band
+				red = y > boundary
 			if ink_present:
 				var ink=Color("#8d2927") if red else Color("#242420")
 				sheet.set_pixelv(p,sheet.get_pixelv(p).lerp(ink,clampf(opacity*e.alpha,0,1)))
@@ -664,22 +684,21 @@ func export_image(copy:bool,scale:=2)->Image:
 	a.fill(Color("#f5f0df"));b.fill(Color("#e3e8dc"))
 	for e in data.events:stamp(e,a,b,scale)
 	return b if copy else a
-func save_file(path:String)->bool:
-	var temp=path+".tmp"
-	var f=FileAccess.open(temp,FileAccess.WRITE)
-	if f==null:return false
-	f.store_string(JSON.stringify(data));f.flush()
-	var write_error=f.get_error()
-	f.close()
-	if write_error!=OK:return false
-	var absolute=ProjectSettings.globalize_path(path)
-	var prev=absolute+".bak"
-	if FileAccess.file_exists(absolute):
-		if FileAccess.file_exists(prev) and DirAccess.remove_absolute(prev)!=OK:return false
-		if DirAccess.rename_absolute(absolute,prev)!=OK:return false
-	if DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),absolute)!=OK:
-		if FileAccess.file_exists(prev):DirAccess.rename_absolute(prev,absolute)
+func load_autosave(path: String) -> bool:
+	if load_file(path):
+		recovered_autosave = ""
+		return true
+	if load_file(path + ".bak"):
+		recovered_autosave = path
+		return true
+	return false
+
+func save_file(path: String) -> bool:
+	var preserve_backup := path == recovered_autosave
+	if not preload("res://SessionStorage.gd").write_with_backup(path, JSON.stringify(data), preserve_backup):
 		return false
+	if preserve_backup:
+		recovered_autosave = ""
 	return true
 
 func store_ribbon_slack(state: Dictionary):
@@ -702,7 +721,9 @@ func ribbon_summary() -> String:
 
 func load_file(path:String)->bool:
 	if not FileAccess.file_exists(path):return false
-	var value=JSON.parse_string(FileAccess.get_file_as_string(path))
+	var document := JSON.new()
+	if document.parse(FileAccess.get_file_as_string(path)) != OK:return false
+	var value = document.data
 	if not value is Dictionary or value.get("version")!=1:return false
 	if value.get("machine_id","godiva")!=machine_profile.id:return false
 	value.machine_id=machine_profile.id
@@ -800,6 +821,9 @@ func valid_events(events,source_meta=null)->bool:
 		if e.has("ribbon_shift_mm"):
 			var shift = e.ribbon_shift_mm
 			if typeof(shift) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(shift)) or absf(shift) > 25.0: return false
+		if e.has("paper_skew"):
+			var skew = e.paper_skew
+			if typeof(skew) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(skew)) or absf(skew) > .251:return false
 		for k in ["miss","jam","shift","carbon"]:
 			if not e[k] is bool:return false
 		if not source_meta.chars.has(e.glyph) or not source_meta.bars.has(e.key):return false

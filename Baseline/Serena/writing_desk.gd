@@ -2,6 +2,7 @@ extends SceneTree
 
 const SCENE := preload("res://machines/serena/SerenaDesk.tscn")
 const Session := preload("res://machines/serena/SerenaSession.gd")
+const Ink := preload("res://machines/serena/SerenaInk.gd")
 const Page := preload("res://machines/serena/SerenaPage.gd")
 var failures := 0
 
@@ -111,6 +112,7 @@ func verify():
 		"An invalid primary recovers the backup")
 	check(desk.save_draft() and FileAccess.get_file_as_bytes(backup) == recovery,
 		"The first post-recovery autosave preserves the known-good backup")
+	check_postcard(desk)
 	if failures == 0:
 		print("SERENA_WRITING_DESK_OK")
 	desk.machine_audio.silence()
@@ -120,3 +122,34 @@ func verify():
 func wait_for_scene():
 	for frame in 4:
 		await process_frame
+
+func check_postcard(desk):
+	var machine = desk.mechanism
+	machine.set_bail_open(true)
+	machine.set_paper_released(true)
+	check(machine.remove_sheet(), "The draft can be removed before changing stock")
+	desk.load_blank_sheet(true)
+	check(desk.replace_sheet_dialog.visible, "Loading a postcard confirms replacement of the prior draft")
+	desk.replace_sheet_dialog.confirmed.emit()
+	desk.replace_sheet_dialog.hide()
+	machine.set_paper_released(false)
+	machine.set_bail_open(false)
+	check(machine.postcard and desk.sheet.postcard and desk.view.postcard,
+		"The mounted model and page reader agree on the postcard stock")
+	machine.position = -360 - machine.column_step()
+	strike(desk, "m")
+	check(machine.impressions.is_empty(), "The desk's normal key entry records no ink on bare platen")
+	strike(desk, "m")
+	check(machine.impressions.size() == 1, "A strike across the card's left edge reaches the sheet")
+	desk.refresh_display()
+	var image := Page.render(desk.sheet, machine.impressions)
+	check(image.get_size() == Ink.POSTCARD_BOUNDS.size, "The page renderer preserves six-by-four postcard dimensions")
+	check(desk.save_draft(), "Postcard draft saves")
+	var reopened := preload("res://machines/serena/SelectricCycle.gd").new()
+	var pages: Array[String] = []
+	check(Session.load_file(Session.AUTOSAVE_PATH, reopened, pages) and reopened.postcard and
+		reopened.impressions == machine.impressions, "Reopen preserves postcard stock and the edge strike")
+	desk.document_action = "pdf"
+	desk.document_file_selected("user://serena-postcard.pdf")
+	check(FileAccess.get_file_as_bytes("user://serena-postcard.pdf").hex_encode().contains(
+		"/MediaBox [0 0 432 288]".to_utf8_buffer().hex_encode()), "PDF uses the six-by-four inch page box")

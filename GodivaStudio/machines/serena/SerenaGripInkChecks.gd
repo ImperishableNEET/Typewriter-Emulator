@@ -67,14 +67,14 @@ func run():
 	ink.update(tape_machine.impressions, atlas, glyphs, 36.0)
 	check(alpha_count(ink.texture.get_image()) == 40,"Half-height tape at contact leaves the lower half of the ink")
 	var matched := print_and_lift(shifted, shifted)
-	check(ink.contact(matched.impressions[0]).is_equal_approx(Vector2(-3.0, 2.0)),
+	check(Ink.contact(matched.impressions[0]).is_equal_approx(Vector2(-3.0, 2.0)),
 		"print placement samples the displaced sheet at contact")
 	ink.update(matched.impressions, atlas, glyphs, 36.0)
 	check(alpha_count(ink.texture.get_image()) == 0, "matched correction lifts all overlapping ink")
 	for mark in matched.impressions:
 		mark.paper_skew = 0.03
 		mark.paper_offset = 0.15
-	check(ink.contact(matched.impressions[0]).is_equal_approx(
+	check(Ink.contact(matched.impressions[0]).is_equal_approx(
 		Vector2(-3.0 - 0.15 * Ink.PIXELS_PER_CM, 2.0).rotated(-0.03)),
 		"the existing paper offset and grip shift both precede the inverse skew")
 	ink.update(matched.impressions, atlas, glyphs, 36.0)
@@ -129,6 +129,59 @@ func run():
 	var manual := cycles()
 	check(manual.engage_key("a", true) and manual.turn_by_hand(180.0), "the hand-driven cycle strikes")
 	check(sampled_positions == [0], "hand-driven contact samples the registration once")
+	check_postcard(atlas, glyphs)
 	if failures == 0:
 		print("SERENA_GRIP_INK_TEST_OK")
 	quit(0 if failures == 0 else 1)
+
+func check_postcard(atlas: Texture2D, glyphs: Dictionary):
+	for pitch in [10, 12]:
+		var machine := Cycle.new()
+		machine.postcard = true
+		machine.pitch = pitch
+		machine.position = -360 - machine.column_step()
+		machine.set_power(true)
+		machine.strike("a")
+		machine.tick(1.0)
+		check(machine.impressions.is_empty() and machine.position == -360 and
+			machine.media_inventory.was_contacted("ribbon", 0, 0),
+			"bare platen consumes ribbon and advances at %d pitch" % pitch)
+		machine.strike("a")
+		machine.tick(1.0)
+		var ink := Ink.new()
+		ink.update(machine.impressions, atlas, glyphs, 36.0, {}, true)
+		check(ink.texture != null and alpha_count(ink.texture.get_image()) == 40,
+			"the left edge clips half of the ribbon mask at %d pitch" % pitch)
+		machine.strike(Cycle.CORRECT_KEY)
+		machine.tick(1.0)
+		machine.strike("a")
+		machine.tick(1.0)
+		ink.update(machine.impressions, atlas, glyphs, 36.0, {}, true)
+		check(ink.texture != null and alpha_count(ink.texture.get_image()) == 0,
+			"lift-off clears only the portion of the glyph on the card")
+		machine.position = 360
+		machine.strike("a")
+		machine.tick(1.0)
+		ink.update(machine.impressions, atlas, glyphs, 36.0, {}, true)
+		check(ink.texture != null and alpha_count(ink.texture.get_image()) == 40,
+			"the right edge clips the other half of the glyph")
+
+		machine.position = 300
+		machine.line = 5.0
+		machine.paper_skew = 0.05
+		machine.paper_offset = -1.5
+		machine.strike("a")
+		machine.tick(1.0)
+		check(machine.impressions.size() == 3, "skew and offset can move a nominally inside column to the bare platen")
+		machine.paper_offset = 1.5
+		machine.strike("a")
+		machine.tick(1.0)
+		check(machine.impressions.size() == 4, "moving the card underneath the same area restores print")
+		machine.strike(Cycle.CORRECT_KEY)
+		machine.tick(1.0)
+		machine.strike("a")
+		machine.paper_offset = -1.5
+		machine.tick(1.0)
+		check(machine.impressions.size() == 4 and not machine.last.paper_contact and
+			machine.media_inventory.was_contacted("tape", 1, 0),
+			"moving the card clear before contact leaves the ink in place and still uses correction tape")

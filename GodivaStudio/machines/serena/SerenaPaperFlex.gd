@@ -48,8 +48,8 @@ func material_at(local: Vector3) -> Vector2:
 	# Search the actually deformed sheet, including an earlier pinned grip.
 	# Refine the closest point in material space over three shrinking windows.
 	var top: float = view.paper_top()
-	var width: float = view.STOCK_WIDTH
-	var depth: float = (top-view.PAPER_BOTTOM)*view.SHEET_RADIUS
+	var width: float = view.stock_width()
+	var depth: float = (top-view.paper_bottom())*view.SHEET_RADIUS
 	var low := Vector2(-width*.5,0)
 	var high := Vector2(width*.5,depth)
 	var best := Vector2.ZERO
@@ -104,7 +104,7 @@ func finish(pin: bool, cancel: bool):
 		pinned = pin
 		if live_slip != Vector2.ZERO:
 			for i in LANES+1:
-				var stock_x: float = (float(i)/LANES-.5)*view.STOCK_WIDTH
+				var stock_x: float = (float(i)/LANES-.5)*view.stock_width()
 				lanes[i] = (lanes[i]+live_slip*traction(machine_x(stock_x))).limit_length(MAX_SLIP)
 			has_slip = true
 	live_slip = Vector2.ZERO
@@ -185,11 +185,11 @@ func traction(x: float) -> float:
 func registration_at(x: float) -> Vector2:
 	if not has_slip and live_slip == Vector2.ZERO: return Vector2.ZERO
 	var zero := machine_x(0.)
-	var lane := clampf((.5+(x-zero)*cos(view.paper_skew)/view.STOCK_WIDTH)*LANES,0.,LANES)
+	var lane := clampf((.5+(x-zero)*cos(view.paper_skew)/view.stock_width())*LANES,0.,LANES)
 	var i := mini(floori(lane),LANES-1)
 	if live_slip == Vector2.ZERO: return lanes[i].lerp(lanes[i+1],lane-i)
-	var left := lanes[i]+live_slip*traction(machine_x((float(i)/LANES-.5)*view.STOCK_WIDTH))
-	var right := lanes[i+1]+live_slip*traction(machine_x((float(i+1)/LANES-.5)*view.STOCK_WIDTH))
+	var left := lanes[i]+live_slip*traction(machine_x((float(i)/LANES-.5)*view.stock_width()))
+	var right := lanes[i+1]+live_slip*traction(machine_x((float(i+1)/LANES-.5)*view.stock_width()))
 	return left.limit_length(MAX_SLIP).lerp(right.limit_length(MAX_SLIP),lane-i)
 
 func deform(stock_x: float, angle: float, point: Vector3, physical_angle: float, radius: float) -> Vector3:

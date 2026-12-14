@@ -145,7 +145,7 @@ def legend(body, xyz, size, material=ivory, tilt=0):
 group("01 • Lower case and keyboard surround")
 pan = empty("SerenaBottomPan",(0,0,0))
 shell = empty("SerenaCaseShell",(0,0,0))
-floor = box("Inset black bottom pan",(0,0,1.1),(47.9,35.8,1.5),black,.42)
+floor = box("Inset black bottom pan",(0,0,1.1),(43.3,32.9,1.5),black,.42)
 attach(floor,pan)
 # The owner side view (1000162732) shows one uninterrupted wall from the
 # keyboard apron to the platen knob and rear control bank. Loft the whole
@@ -177,8 +177,8 @@ for row in range(len(stations)-1):
 casting = mesh("Continuous enamel cabinet", vertices, faces, blue)
 bm = bmesh.new()
 bm.from_mesh(casting.data)
-bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(abs(v.co.z-2.1)<.001 for v in f.verts)],
-                 context='FACES')
+underside = [f for f in bm.faces if all(abs(v.co.z-2.1)<.001 for v in f.verts)]
+bmesh.ops.delete(bm, geom=underside, context='FACES')
 bm.to_mesh(casting.data)
 bm.free()
 bpy.context.view_layer.objects.active = casting
@@ -588,14 +588,19 @@ def ring(name, pos, major, minor, material, parent):
 
 # Correcting cardholder and mounting bracket, IBM parts chart printed p.64.
 cardholder=joint("SerenaCorrectingCardholder",(0,6.62,13.5))
+guide_plastic = mat("Clear cardholder plastic", (.79,.83,.80), 0, .23)
+guide_plastic.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = .22
+guide_plastic.diffuse_color = (.79,.83,.80,.22)
+guide_red = mat("Red guide rulings",(.62,.022,.014),0,.48)
 for side in (-1,1):
-    mounted(box("Cardholder ruled wing",(side*1.72,6.64,13.72),(2.12,.12,.83),alloy,.12),cardholder)
+    mounted(box("Cardholder writing line",(side*1.72,6.568,13.76),(2.06,.018,.052),guide_red,.005),cardholder)
+    mounted(box("Cardholder ruled wing",(side*1.72,6.64,13.72),(2.12,.12,.83),guide_plastic,.12),cardholder)
     mounted(box("Cardholder bracket foot",(side*2.25,6.31,13.05),(.32,.82,.55),steel,.08),cardholder)
     beam("Cardholder window jamb",(side*.67,6.64,13.52),(side*.53,6.70,14.38),.15,.12,alloy,cardholder)
     for mark in range(9):
         mounted(box("Writing line graduation",(side*(.90+.20*mark),6.568,13.76),
-                    (.024,.018,.25 if mark%4==0 else .14),black),cardholder)
-mounted(box("Cardholder window crown",(0,6.70,14.39),(1.15,.12,.14),alloy,.06),cardholder)
+                    (.024,.018,.25 if mark%4==0 else .14),guide_red),cardholder)
+mounted(box("Cardholder window crown",(0,6.70,14.39),(1.15,.12,.14),guide_plastic,.06),cardholder)
 mounted(box("Cardholder bracket bridge",(0,6.57,13.18),(4.72,.16,.20),steel,.05),cardholder)
 
 # IBM service manual PDF pp. 213–215. Dimensions and pivot travel are estimates.
@@ -827,10 +832,10 @@ for j,latitude in enumerate(row_angles):
         glyph = glyph_by_face[j,i]
         relief(glyph,normal,right,up)
         mounted(face,element)
-mounted(shaft("Element latch cap",(0,4.85,14.98),.70,.21,black,'Z'),element)
-mounted(mesh("Element seating index",[(.24,5.08,15.091),(.51,5.08,15.091),(.38,5.43,15.091)],
-             [(0,1,2)],ivory),element)
-mounted(box("Element release tab",(0,4.85,15.14),(.33,1.05,.22),keys,.08),element)
+mounted(shaft("Element latch cap",(0,4.85,14.91),.91,.24,black,'Z'),element)
+tab = mounted(box("Element release tab",(0,4.85,15.11),(1.22,1.16,.18),keys,.10),element)
+for body,dy,size in (("12",.38,.20),("IBM",.12,.19),("PRESTIGE",-.12,.21),("ELITE 72",-.36,.21)):
+    mounted(legend(body,(0,4.85+dy,15.207),size,ivory),tab)
 for name,side,base,tip in [
     ("SerenaTiltDetent",-1,(-1.48,3.96,11.45),(-1.16,4.83,12.56)),
     ("SerenaRotateDetent",1,(1.46,3.98,11.31),(.84,4.79,12.02))]:
@@ -843,8 +848,10 @@ for sign,label in ((-1,"Tilt"),(1,"Rotate")):
     beam(label+" tape return",(sign*4.85,3.35,11.19),pulley,.08,.17,alloy,carrier)
     beam(label+" tape drive",pulley,(sign*.79,4.85,11.77),.07,.15,steel,carrier)
 cassette = joint("SerenaRibbonCassette",(0,.74,11.55))
-mounted(box("Ribbon cassette body",(0,.74,11.55),(9.5,4.5,1.30),black,.41),cassette)
-mounted(box("Ribbon cassette top",(0,.74,12.28),(9.55,4.45,.24),ivory,.35),cassette)
+# Owner close-ups 1000187395�98 show a scalloped cartridge housing and
+# dark wound film through arc-shaped openings, with the winding arbor exposed.
+exec(compile(Path(__file__).with_name("film_cartridge.py").read_bytes(),
+             "film_cartridge.py", "exec"), globals())
 ribbon = joint("SerenaRibbonLift",(0,6.74,12.76))
 correction = joint("SerenaCorrectionLift",(0,6.79,12.28))
 joint("SerenaCorrectionCapture",(0,6.815,12.28),correction)
@@ -902,11 +909,6 @@ beam("Tape separator wire",wire_base,wire_tip,.058,.058,steel,separator)
 ribbon_span=joint("SerenaRibbonSpan",(0,6.74,12.76),ribbon)
 tape_span=joint("SerenaTapeSpan",(0,6.79,12.28),correction)
 for sign in (-1,1):
-    mounted(shaft("Cassette spool window",(sign*2.74,.70,12.43),1.34,.10,keys,'Z'),cassette)
-    if sign > 0:
-        wind_hub = joint("SerenaRibbonWindHub",(sign*2.74,.70,12.49),cassette)
-        mounted(shaft("Ribbon take-up hub",(sign*2.74,.70,12.52),.42,.18,black,'Z'),wind_hub)
-        mounted(box("Ribbon take-up grip",(sign*2.74,.70,12.64),(.55,.16,.09),ivory,.03),wind_hub)
     spool=joint("SerenaCorrectionSupply" if sign<0 else "SerenaCorrectionTakeup",(sign*4.40,4.58,11.68))
     mounted(shaft("Correction tape spool",(sign*4.40,4.58,11.68),1.28,.50,ivory,'Z'),spool)
     mounted(shaft("Orange spool hub",(sign*4.40,4.58,12.06),.40,.70,orange,'Z'),spool)

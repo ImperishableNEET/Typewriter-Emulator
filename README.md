@@ -22,6 +22,8 @@ Use the paper rest control below Hilda’s desk to fold, raise, or extend the gr
 
 On Godiva and Hilda, **Ctrl+.** clears all tab stops, **Ctrl+=** sets a stop at the current column, and **Ctrl+-** clears that stop. Press **Tab** between entries to type aligned columns. You can also click Hilda’s **set** and **clear** keys beside the spacebar and her **TAB** key at the top right. [Hilda’s typed table](docs/Tab%20stop%20proof.png) On Serena, use **Ctrl+=** to set a stop and **Ctrl+-** to operate the clear control.
 
+The app reopens the last desk selected from **Machines**. On Serena, replay a print stroke in **View → Type element detents** to compare a fixed rotate offset or slow spring take-up, or copy the modeled selector trace.
+
 ## Paper and margins
 
 Drag the free end of the sheet on Hilda or Serena, or load Godiva’s one-roller postcard. Ctrl on release holds a bend. Double-clicking the mounted sheet or selecting **Straighten sheet** reseats it. Godiva’s flying margins and Hilda’s riders use the same carriage travel on a postcard and on letter paper. Serena’s margin stops run across her 13-inch scale at either pitch.

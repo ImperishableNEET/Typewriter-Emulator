@@ -40,6 +40,7 @@ const TAB_TEN_TEETH := [0, 12, 24, 24, 36, 48]
 const TAB_PAWL_DROP := 0.020 * UNITS_PER_INCH
 const TAB_SPEED := 4200.0
 const BELL_SPACES := 11
+const Ink := preload("res://machines/serena/SerenaInk.gd")
 const MAX_LINE := 47
 const MAX_PAPER_OFFSET := 3.0
 const MAX_PAPER_SKEW := PI / 60.0
@@ -97,6 +98,7 @@ var bail_right_x := 11.6
 var paper_offset := 0.0
 var paper_skew := 0.0
 var paper_flex_state: Dictionary = {}
+var postcard := false
 # Maps the strike carrier position to effective sheet movement in cm,
 # positive right and up. Sample each stroke even when one tick runs several.
 var medium_at_contact: Callable
@@ -276,7 +278,7 @@ func set_paper_edge_guide(offset: float) -> bool:
 	paper_edge_guide = clampf(offset, -MAX_PAPER_OFFSET, MAX_PAPER_OFFSET)
 	return paper_control_message("Paper edge guide set")
 
-func load_sheet(fresh: bool = false, preserve_registration := false, guided := false) -> bool:
+func load_sheet(fresh: bool = false, preserve_registration := false, guided := false, fresh_postcard := false) -> bool:
 	if not paper_controls_ready():
 		return false
 	if paper_loaded:
@@ -284,6 +286,7 @@ func load_sheet(fresh: bool = false, preserve_registration := false, guided := f
 	if not bail_open:
 		return paper_control_message("Open the bail to insert a sheet", false)
 	if fresh:
+		postcard = fresh_postcard
 		impressions.clear()
 		paper_flex_state = {}
 	paper_loaded = true
@@ -452,7 +455,7 @@ func engage_key(key: String, hand: bool, releasing_space := false) -> bool:
 		"impression_setting": impression_setting, "impression_count": impressions.size(), "print_count": print_count,
 		"copy_setting": copy_setting, "paper_edge_guide": paper_edge_guide,
 		"paper_offset": paper_offset, "paper_skew": paper_skew, "bail_left_x": bail_left_x, "bail_right_x": bail_right_x,
-		"paper_loaded": paper_loaded, "paper_release": paper_released, "paper_bail": bail_open,
+		"paper_loaded": paper_loaded, "paper_contact": false, "postcard": postcard, "paper_release": paper_released, "paper_bail": bail_open,
 		"platen_detent_release": platen_detent_released, "platen_variable": platen_variable, "line_spacing": line_spacing,
 		"platen_turn": platen_turn, "next_platen_turn": next_platen_turn,
 		"ratchet_turn": ratchet_turn, "next_ratchet_turn": next_ratchet_turn,
@@ -759,7 +762,9 @@ func advance_cycle(next: float):
 				interval = medium_at_contact.call(medium)
 			if interval.y > interval.x:
 				media_inventory.record_contact(medium, media_track)
-			if active.paper_loaded:
+			if paper_loaded:
+				active.paper_offset = paper_offset
+				active.paper_skew = paper_skew
 				var mark := {"position": active.origin, "line": active.line, "face": active.face.glyph,
 					"media_step": media_step, "media_track": media_track}
 				if active.impression_setting != 3:
@@ -779,7 +784,9 @@ func advance_cycle(next: float):
 					mark.media_bottom = clampf(interval.y, mark.media_top, 1.)
 				if active.correcting:
 					mark.kind = "lift"
-				impressions.append(mark)
+				if Ink.footprint(mark, Ink.SPECIMEN_BASELINE, Ink.stock_bounds(active.postcard)).has_area():
+					impressions.append(mark)
+					active.paper_contact = true
 			contacted.emit(active)
 		if previous < timing("escape") and phase >= timing("escape"):
 			if active.correcting:
@@ -932,7 +939,7 @@ func pose(cycle: Dictionary, at: float) -> Dictionary:
 		"platen_detent_release": float(platen_detent_released), "paper_release": float(paper_released),
 		"copy_setting": copy_setting, "paper_edge_guide": paper_edge_guide,
 		"paper_offset": paper_offset, "paper_skew": paper_skew, "bail_left_x": bail_left_x, "bail_right_x": bail_right_x,
-		"paper_bail": float(bail_open), "paper_loaded": paper_loaded,
+		"paper_bail": float(bail_open), "paper_loaded": paper_loaded, "postcard": postcard,
 		"correction_armed": float(correction_armed), "correction_feed": float(correction_feed),
 		"space_key": 0.0, "space_interposer": 0.0, "space_latch": 0.0, "space_drive": 0.0,
 		"space_blocked": 0.0, "space_cam": 0.0, "space_stored": false,
@@ -1010,6 +1017,7 @@ func pose(cycle: Dictionary, at: float) -> Dictionary:
 	for field in ["copy_setting", "paper_edge_guide", "paper_offset", "paper_skew", "bail_left_x", "bail_right_x"]:
 		base[field] = cycle.get(field, base[field])
 	base.paper_loaded = cycle.paper_loaded
+	base.postcard = cycle.get("postcard", false)
 	base.paper_release = float(cycle.paper_release)
 	base.paper_bail = float(cycle.paper_bail)
 	base.platen_detent_release = float(cycle.platen_detent_release)

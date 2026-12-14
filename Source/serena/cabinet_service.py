@@ -57,21 +57,55 @@ def build_cabinet_service():
                     [(-4.58,10.86),(-4.58,10.98),(-4.02,11.03),
                      (-3.87,10.93),(-3.99,10.83)], steel,.025), pointer)
 
-    # Vented plastic panel behind the center cover lifts out of a lower lip.
-    # Leave a true opening through the sloping rear casting at the grille.
-    cut(rear, "Vent grille opening", (0,18.31,7.7), (30.6,2.1,6.80))
-    grille = empty("SerenaVentGrille", (0,18.53,7.7))
-    for z in (4.43,10.97):
-        attach(box("Vent grille rail", (0,18.54,z), (30.58,.55,.33),black),grille)
-    for x in (-15.12,0,15.12):
-        attach(box("Vent grille stile", (x,18.53,7.70), (.32,.53,6.76),black),grille)
-    for i in range(11):
-        slat = box("Angled vent louvre", (0,18.53,4.78+i*.58), (30.18,.66,.24),keys,.045)
-        slat.rotation_euler.x = radians(-20)
+    # The painted pan has a narrow seam below the casting. Its rear centre
+    # is open for the grille. Each ring follows the bowed keyboard apron.
+    pan_skin = []
+    for level, half_width, front, back, front_z, back_z in (
+        (0, 21.65, -16.50, 16.78, .64, .64),
+        (1, 23.45, -18.25, 17.81, 1.28, 2.12),
+        (2, 24.06, -18.62, 18.15, 1.96, 3.29)):
+        pan_skin.extend([(u*half_width, front+.92*u**4, front_z) for u in stations])
+        pan_skin.extend([(half_width,back-.19,back_z), (5.8,back,back_z),
+                         (-5.8,back,back_z),(-half_width,back-.19,back_z)])
+    n = len(stations)+4
+    skin_faces = []
+    for ring in range(2):
+        for i in range(n):
+            if i == len(stations)+1:
+                continue
+            j = (i+1)%n
+            skin_faces.append((ring*n+i,ring*n+j,(ring+1)*n+j,(ring+1)*n+i))
+    skin = mesh("Painted lower pan return",pan_skin,skin_faces,blue,.07)
+    attach(skin,pan)
+    # Recessed slats follow the pan's rear bevel, below the blue cover.
+    grille = empty("SerenaVentGrille", (0,17.56,1.98))
+    for i in range(9):
+        z = .78+i*.293
+        y = 16.77+(z-.64)*.51
+        slat = box("Rear grille louvre",(0,y,z),(11.59,.34,.14),keys,.025)
+        slat.rotation_euler.x = radians(-23)
         attach(slat,grille)
-    for x in (-13,13):
-        attach(box("Grille locating tongue",(x,18.4,4.09),(.85,.32,.50),black),grille)
-        attach(box("Grille socket", (x,18.39,3.67),(1.12,.66,.35),alloy),pan)
+    for x in (-5.67,5.67):
+        stile = box("Vent grille stile",(x,17.46,1.99),(.23,.25,2.94),black,.035)
+        stile.rotation_euler.x = radians(-27)
+        attach(stile,grille)
+        attach(box("Grille locating tongue",(x,16.76,.70),(.24,.23,.34),black),grille)
+        attach(box("Grille socket",(x,16.60,.69),(.52,.30,.26),alloy),pan)
+    # The cord rises from the lower central relief and bends left in rear view.
+    cable = bpy.data.curves.new("Rear mains lead", 'CURVE')
+    cable.dimensions = '3D'
+    cable.bevel_depth = .22
+    cable.bevel_resolution = 4
+    spline = cable.splines.new('BEZIER')
+    path = [(0,17.19,1.02),(0,18.25,1.24),(.18,19.03,2.35),
+            (1.25,19.54,3.45),(3.17,19.77,3.56),(8.1,20.27,2.34),
+            (15.3,21.72,1.51),(25.4,24.36,.25)]
+    spline.bezier_points.add(len(path)-1)
+    for point, co in zip(spline.bezier_points,path):
+        point.co = co
+        point.handle_left_type = point.handle_right_type = 'AUTO'
+    cord = finish(bpy.data.objects.new("Rear mains cord",cable),"Rear mains cord",rubber)
+    attach(cord,pan)
 
     # A frame under a rear pivot leaves all component design coordinates
     # intact. Pan, detached cabinet and grille are independent of the chassis.

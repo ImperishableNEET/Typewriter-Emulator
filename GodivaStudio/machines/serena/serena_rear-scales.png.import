@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://hqnlgq8lp2ab"
-path="res://.godot/imported/serena_rear-scales.png-cf7057c320d43018ab8b68dd8b2b67cc.ctex"
+path.s3tc="res://.godot/imported/serena_rear-scales.png-cf7057c320d43018ab8b68dd8b2b67cc.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "cc0ec1ff79990841f63706955dca4c82"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://machines/serena/serena_rear-scales.png"
-dest_files=["res://.godot/imported/serena_rear-scales.png-cf7057c320d43018ab8b68dd8b2b67cc.ctex"]
+dest_files=["res://.godot/imported/serena_rear-scales.png-cf7057c320d43018ab8b68dd8b2b67cc.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1
@@ -34,4 +35,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

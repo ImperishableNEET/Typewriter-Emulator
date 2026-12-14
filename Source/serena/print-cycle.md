@@ -17,6 +17,12 @@ The keyboard lugs suppress positive selector latches by pulling them out of the 
 
 The current [selection data](../../GodivaStudio/machines/serena/selection.json) covers all 44 paired addresses. Serena's [keyboard photograph](../../References/Serena/Originals/1000162746.jpg) shows dual legends at the first number-row position and a fraction key to the right of P. IBM's standard chart at the corresponding two addresses has alternative glyphs. Serena uses the pictured number and fraction legends as working assignments for these two positions. The typing sample independently shows a dedicated numeral 1. Pitch changes escapement independently of element selection.
 
+## Compare a fixed rotate-index error
+
+Type T, then choose **View → Type element detents** and scrub the replay to the start. Enable **Preview fixed rotate offset** and set the slider to +1 tooth. The element starts one tooth ahead while the selector still requests the original address. Scrub to contact to compare the requested uppercase T with the previewed N. A lowercase w previews uppercase M because the next tooth crosses into the other case half.
+
+The preview adds one exact detent pitch to the displayed head and keeps the original selector travel and detent timing. It leaves the finished impression and saved draft intact. A partial homing error may change how a detent seats. Reduced spring tension calls for a separate comparison between tape pull and spring-driven take-up. [Detent replay baseline](../../Baseline/Serena/detent_view.gd)
+
 ## Power, storage and cycle
 
 1. **At rest with power on**, the motor pulley drives the belt, cycle-clutch pulley and operational shaft. The cycle shaft waits behind its spring clutch. With power off, a lockout bail blocks clutch release and a line-lock interposer displaces the compensator balls to block character input. PDF pp. 11–13, 25.

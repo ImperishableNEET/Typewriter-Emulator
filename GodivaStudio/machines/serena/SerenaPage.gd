@@ -13,14 +13,15 @@ const PAPER_COLOR := Color("#f3ead7")
 var ink := Ink.new()
 
 func image(sheet: Control, marks: Array[Dictionary], divisor := 1) -> Image:
-	ink.update(marks, sheet.atlas, sheet.glyphs, sheet.source_baseline, sheet.inferred_glyphs)
-	var dimensions := PAGE_SIZE / divisor
+	ink.update(marks, sheet.atlas, sheet.glyphs, sheet.source_baseline, sheet.inferred_glyphs, sheet.postcard)
+	var stock := Ink.stock_bounds(sheet.postcard)
+	var dimensions := stock.size / divisor
 	var page := Image.create(dimensions.x, dimensions.y, false, Image.FORMAT_RGBA8)
 	page.fill(PAPER_COLOR)
 	if ink.texture:
 		var impressions := ink.texture.get_image()
 		var top := FIRST_BASELINE + roundi(ink.first_line * Ink.LINE_PIXELS - sheet.source_baseline)
-		var origin := Vector2i(PAGE_SIZE.x / 2 + ink.left_pixel, top)
+		var origin := Vector2i(stock.size.x / 2 + ink.left_pixel, top)
 		if divisor > 1:
 			var reduced := (impressions.get_size() / divisor).max(Vector2i.ONE)
 			impressions.resize(reduced.x, reduced.y, Image.INTERPOLATE_LANCZOS)
@@ -42,7 +43,7 @@ static func save(path: String, page: Image) -> Error:
 				DirAccess.remove_absolute(pending)
 			return error
 		"pdf":
-			return OK if Publish.pdf(path, page, false, true) else ERR_CANT_CREATE
+			return OK if Publish.pdf(path, page, page.get_size() == Ink.POSTCARD_BOUNDS.size, true) else ERR_CANT_CREATE
 	return ERR_FILE_UNRECOGNIZED
 
 static func preview() -> TextureRect:

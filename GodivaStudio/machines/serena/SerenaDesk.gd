@@ -28,6 +28,10 @@ var summary := Label.new()
 var stage_label := Label.new()
 var slider := HSlider.new()
 var replay_button: Button
+var rotate_offset_preview := CheckButton.new()
+var rotate_offset_amount := HSlider.new()
+var slow_takeup_preview := CheckButton.new()
+var copy_selector_trace: Button
 var rate := 1.0
 var paused := false
 var pause_control: Button
@@ -59,6 +63,8 @@ var detent_control: CheckButton
 var bail_control: CheckButton
 var paper_release_control: CheckButton
 var new_sheet_button: Button
+var postcard_button: Button
+var pending_postcard := false
 var variable_control: CheckButton
 var replace_sheet_dialog := ConfirmationDialog.new()
 var machine_profile := {"nickname": "Serena"}
@@ -243,6 +249,35 @@ func _ready():
 	reader.add_child(selector_readout)
 	selector_readout.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	selector_readout.add_theme_color_override("font_color", Color("#b0d4dc"))
+	rotate_offset_preview.text = "Preview fixed rotate offset"
+	rotate_offset_preview.tooltip_text = "Compare a fixed indexing error in replay. The recorded cycle and sheet stay intact."
+	rotate_offset_preview.focus_mode = FOCUS_NONE
+	rotate_offset_preview.hide()
+	reader.add_child(rotate_offset_preview)
+	rotate_offset_amount.min_value = -1.0
+	rotate_offset_amount.max_value = 1.0
+	rotate_offset_amount.step = 0.05
+	rotate_offset_amount.value = 1.0
+	rotate_offset_amount.tooltip_text = "Fixed displacement in teeth, from −1 to +1"
+	rotate_offset_amount.hide()
+	reader.add_child(rotate_offset_amount)
+	rotate_offset_amount.value_changed.connect(func(_value: float): refresh_display())
+	rotate_offset_preview.toggled.connect(func(enabled: bool):
+		if enabled:
+			slow_takeup_preview.set_pressed_no_signal(false)
+		refresh_display())
+	slow_takeup_preview.text = "Preview slow spring take-up"
+	slow_takeup_preview.tooltip_text = "Illustrative element lag when the tape pays out. Detent capture and the resulting print are unresolved."
+	slow_takeup_preview.focus_mode = FOCUS_NONE
+	slow_takeup_preview.hide()
+	reader.add_child(slow_takeup_preview)
+	slow_takeup_preview.toggled.connect(func(enabled: bool):
+		if enabled:
+			rotate_offset_preview.set_pressed_no_signal(false)
+		refresh_display())
+	copy_selector_trace = button(reader, "Copy selector trace", copy_replay_selector_trace)
+	copy_selector_trace.tooltip_text = "Copy the modeled selector positions and detent travel through this replay as CSV."
+	copy_selector_trace.hide()
 	body.add_child(scale_control)
 	scale_control.moved.connect(func(side: String, position: int):
 		if service_active():
@@ -710,7 +745,7 @@ func refresh_page():
 	if preview and page_preview_dirty:
 		var image := Session.decode_page(archive[archive_index]) if reading_archive else draft_page_renderer.image(sheet, sheet.marks, 4)
 		if reading_archive and image and not image.is_empty():
-			image.resize(1056, 816, Image.INTERPOLATE_LANCZOS)
+			image.resize(image.get_width() / 4, image.get_height() / 4, Image.INTERPOLATE_LANCZOS)
 		page_preview.texture = ImageTexture.create_from_image(image) if image and not image.is_empty() else null
 		page_preview_dirty = false
 
@@ -803,6 +838,7 @@ func setup_paper_controls():
 	button(paper_tools, "Slide sheet down", func(): operate_paper(mechanism.slide_released_sheet.bind(-0.125)))
 	paper_button = button(paper_tools, "Remove sheet", change_sheet)
 	new_sheet_button = button(paper_tools, "Load blank sheet", load_blank_sheet)
+	postcard_button = button(paper_tools, "Load postcard", load_blank_sheet.bind(true))
 	replace_sheet_dialog.title = "Replace the removed sheet?"
 	replace_sheet_dialog.dialog_text = "Loading a blank sheet discards the removed sheet's impressions."
 	replace_sheet_dialog.ok_button_text = "Load blank sheet"
@@ -847,10 +883,11 @@ func change_sheet():
 	operate_paper(mechanism.remove_sheet if mechanism.paper_loaded else mechanism.load_sheet)
 
 func load_fresh_stock():
-	if mechanism.load_sheet(true):
+	if mechanism.load_sheet(true, false, false, pending_postcard):
 		view.paper_flex.restore(mechanism.paper_flex_state)
 
-func load_blank_sheet():
+func load_blank_sheet(postcard := false):
+	pending_postcard = postcard
 	if mechanism.impressions.is_empty():
 		operate_paper(load_fresh_stock)
 	else:
@@ -885,8 +922,10 @@ func switch_machine(target: String):
 	if not Shelf.DESKS.has(target):
 		return
 	if settle_document() and save_draft():
-		machine_audio.silence()
-		get_tree().change_scene_to_file(Shelf.DESKS[target][1])
+		if Shelf.open_desk(get_tree(), target) == OK:
+			machine_audio.silence()
+		else:
+			document_notice.text = "Could not open the selected machine"
 
 func quit_desk():
 	machine_audio.silence()
@@ -1259,6 +1298,8 @@ func seek(value: float):
 func stop_replay():
 	replay = false
 	replay_running = false
+	rotate_offset_preview.set_pressed_no_signal(false)
+	slow_takeup_preview.set_pressed_no_signal(false)
 
 func service_active() -> bool:
 	return not view.service.away.is_empty() or not view.service.load_mode.is_empty() or view.service.is_busy() or service_grab.latch_open or view.service.platen_latches.values().has(true)
@@ -1294,6 +1335,21 @@ func refresh_display():
 	var cycle := mechanism.last if replay and not inspecting_return else mechanism.active
 	var at := replay_phase if replay else mechanism.phase
 	var pose := mechanism.pose(cycle, at)
+	var can_preview_offset: bool = replay and view.camera_mode == view.DETENT_VIEW and not cycle.get("face", {}).is_empty()
+	rotate_offset_preview.visible = can_preview_offset
+	slow_takeup_preview.visible = can_preview_offset
+	copy_selector_trace.visible = can_preview_offset
+	if not can_preview_offset:
+		rotate_offset_preview.set_pressed_no_signal(false)
+		slow_takeup_preview.set_pressed_no_signal(false)
+	var fixed_preview := can_preview_offset and rotate_offset_preview.button_pressed
+	rotate_offset_amount.visible = fixed_preview
+	var preview_offset := rotate_offset_amount.value if fixed_preview else 0.0
+	var preview_takeup := can_preview_offset and slow_takeup_preview.button_pressed
+	if fixed_preview:
+		pose.rotate += preview_offset
+	elif preview_takeup:
+		pose.rotate = slow_takeup_angle(cycle, at)
 	var caps := {} if replay else digital_keys.duplicate()
 	if not replay:
 		for stroke in key_depths.values():
@@ -1323,6 +1379,7 @@ func refresh_display():
 		page_preview_dirty = page_preview_dirty or sheet.paper_loaded
 	paper_button.text = "Remove sheet" if loaded else "Load sheet"
 	new_sheet_button.disabled = loaded
+	postcard_button.disabled = loaded
 	straighten_sheet_button.disabled = replay or not loaded or service_active() or mechanism.has_pending_motion()
 	relax_bend_button.disabled = replay or not loaded or not view.paper_flex.pinned
 	var grip_mm: Vector2 = view.paper_flex.registration_at(float(pose.position) * view.MM_PER_UNIT / 10.0) * 10.0
@@ -1344,11 +1401,15 @@ func refresh_display():
 		var recorded := mechanism.pose(last_return_operation, at)
 		recorded.motor_on = false
 		recorded.overview_replay = true
-		for field in ["paper_loaded", "paper_bail", "paper_release", "line", "paper_offset", "paper_skew"]:
+		for field in ["paper_loaded", "paper_bail", "paper_release", "line", "paper_offset", "paper_skew", "postcard"]:
 			recorded[field] = pose[field]
 		view.set_pose(recorded)
 	else:
 		view.set_pose(pose)
+	if sheet.postcard != mechanism.postcard:
+		sheet.postcard = mechanism.postcard
+		page_preview_dirty = true
+		staged_stock_ready = false
 	sheet.cursor = pose.position
 	sheet.active_line = pose.paper_hand.get("line", pose.line)
 	sheet.paper_offset = pose.paper_hand.get("paper_offset", pose.get("paper_offset", 0.0))
@@ -1361,7 +1422,7 @@ func refresh_display():
 	var previous_mark_count := sheet.marks.size()
 	if replay and not inspecting_return:
 		var count: int = int(cycle.impression_count)
-		if bool(cycle.get("paper_loaded", true)) and not cycle.face.is_empty() and at >= mechanism.timing("contact"):
+		if cycle.get("paper_contact", false) and at >= mechanism.timing("contact"):
 			count += 1
 		sheet.marks = mechanism.impressions.slice(0, count)
 	else:
@@ -1407,6 +1468,8 @@ func refresh_display():
 			stage = "Restoring"
 		stage += "   %3.0f° / 180°" % (at * 180.0)
 	stage_label.text = "Inspection replay · " + String(last_return_operation.key).to_upper() if inspecting_return else stage
+	if preview_takeup or not is_equal_approx(preview_offset, roundf(preview_offset)):
+		stage_label.text = "Nominal cycle · " + stage
 	var details := "Shift Lock" if mechanism.shift_locked else "Shift " + ("upper" if mechanism.shift_position > 0.99 else "lower")
 	if not mechanism.shift_settled():
 		details = "Shift pending" if not cycle.is_empty() else "Shift in motion"
@@ -1465,10 +1528,10 @@ func refresh_display():
 	if mechanism.specification.is_empty():
 		details += "\nSelection data unavailable"
 	summary.text = details
-	refresh_selector(pose)
+	refresh_selector(pose, cycle, at, preview_offset, preview_takeup)
 	refresh_page()
 
-func refresh_selector(pose: Dictionary):
+func refresh_selector(pose: Dictionary, cycle: Dictionary, phase: float, preview_offset: float, preview_takeup: bool):
 	var selector: Dictionary = pose.get("selector", {})
 	var storage: Dictionary = pose.get("storage", {})
 	selector_readout.visible = view.camera_mode in [3, 4, 5, 6, 7, view.Overview.MODE, view.DETENT_VIEW, view.RIBBON_VIEW, view.BACKSPACE_VIEW] or not view.service.load_mode.is_empty()
@@ -1484,6 +1547,25 @@ func refresh_selector(pose: Dictionary):
 			var state := "seated" if travel >= 0.999 else ("clear" if travel <= 0.001 else "%d%% travel" % roundi(travel * 100))
 			positions.append("%s detent %s" % [name.capitalize(), state])
 		selector_readout.text = " · ".join(positions)
+		var fractional := not is_equal_approx(preview_offset, roundf(preview_offset))
+		if preview_takeup or fractional:
+			selector_readout.text = "Nominal cam timing · " + selector_readout.text
+		var face: Dictionary = cycle.get("face", {})
+		if not face.is_empty():
+			selector_readout.text += "\n%s key · %s · Typeface %s · Cycle %d%%" % [
+				str(cycle.key).to_upper(), "Uppercase" if int(cycle.shift) else "Lowercase",
+				str(face.glyph), roundi(phase * 100.0)]
+			selector_readout.text += "\nTilt %.2f / %d · Rotate %+.2f / %+d relative to case" % [
+				float(selector.get("tilt_output", 0.0)), int(face.tilt),
+				float(selector.get("rotate_output", 0.0)), int(face.rotate)]
+			if fractional:
+				selector_readout.text += "\nFixed offset %+.2f teeth · Detent capture unresolved" % preview_offset
+			elif not is_zero_approx(preview_offset):
+				selector_readout.text += "\nPreview at contact: %s · Element %+d tooth" % [
+					offset_contact_face(face, int(cycle.shift), roundi(preview_offset)), roundi(preview_offset)]
+			elif preview_takeup:
+				selector_readout.text += "\nIllustrative head position %+.2f teeth relative to case · Detent capture unresolved" % [
+					float(pose.rotate) - 11.0 * int(cycle.shift)]
 		return
 	if view.camera_mode == view.BACKSPACE_VIEW:
 		var pitch := int(pose.get("pitch", mechanism.pitch))
@@ -1526,6 +1608,73 @@ func refresh_selector(pose: Dictionary):
 	if view.camera_mode == 4:
 		text += "\nBlue tape: tilt   Gold tape: rotate"
 	selector_readout.text = text
+
+func offset_contact_face(face: Dictionary, shift: int, offset: int) -> String:
+	var tooth := posmod(int(face.rotate) + 11 * shift + offset, 22)
+	for pair in mechanism.specification.get("keys", {}).values():
+		for case_index in pair.size():
+			var candidate: Dictionary = pair[case_index]
+			if int(candidate.tilt) == int(face.tilt) and posmod(int(candidate.rotate) + 11 * case_index, 22) == tooth:
+				return str(candidate.glyph)
+	return "Unknown"
+
+func copy_replay_selector_trace() -> void:
+	if not replay or view.camera_mode != view.DETENT_VIEW:
+		return
+	var offset := rotate_offset_amount.value if rotate_offset_preview.button_pressed else 0.0
+	var trace := selector_trace(mechanism.last, offset, slow_takeup_preview.button_pressed)
+	if not trace.is_empty():
+		DisplayServer.clipboard_set(trace)
+		document_notice.text = "Modeled selector trace copied"
+
+func slow_takeup_angle(cycle: Dictionary, phase: float) -> float:
+	return 11.0 * int(cycle.shift) + Cycle.Selector.slow_takeup(
+		int(cycle.selector_code.rotate), phase, mechanism.specification.timing)
+
+func selector_trace(cycle: Dictionary, offset_preview: float, takeup_preview := false) -> String:
+	var face: Dictionary = cycle.get("face", {})
+	if face.is_empty():
+		return ""
+	var landmarks := {
+		mechanism.timing("rotate_detent_start"): "rotate_detent_entry",
+		mechanism.timing("contact"): "contact",
+		mechanism.timing("rotate_detent_release"): "rotate_detent_release",
+	}
+	var phases: Array = landmarks.keys()
+	for step in range(21):
+		var phase := step / 20.0
+		if not landmarks.has(phase):
+			phases.append(phase)
+	phases.sort()
+	var rows := PackedStringArray([
+		"event,cycle_percent,shaft_degrees,key,case,requested_glyph,contact_preview_glyph,tilt_target,rotate_target_teeth,tilt,rotate_selector_teeth,element_teeth_from_lowercase_home,nominal_tilt_detent_fraction,nominal_rotate_detent_fraction,preview"
+	])
+	var glyph := csv_field(str(face.glyph))
+	var key := csv_field(str(cycle.key))
+	var case_name := "upper" if int(cycle.shift) else "lower"
+	var contact_glyph := glyph
+	var preview := "nominal"
+	if not is_equal_approx(offset_preview, roundf(offset_preview)):
+		contact_glyph = ""
+		preview = "fractional_rotate_offset"
+	elif not is_zero_approx(offset_preview):
+		contact_glyph = csv_field(offset_contact_face(face, int(cycle.shift), roundi(offset_preview)))
+		preview = "one_tooth_offset"
+	if takeup_preview:
+		contact_glyph = ""
+		preview = "illustrative_slow_takeup"
+	for phase in phases:
+		var pose := mechanism.pose(cycle, phase)
+		var element := slow_takeup_angle(cycle, phase) if takeup_preview else float(pose.rotate) + float(offset_preview)
+		rows.append("%s,%.4f,%.4f,%s,%s,%s,%s,%d,%d,%.5f,%.5f,%.5f,%.5f,%.5f,%s" % [
+			landmarks.get(phase, ""), phase * 100.0, phase * 180.0, key, case_name,
+			glyph, contact_glyph, int(face.tilt), int(face.rotate), float(pose.tilt),
+			float(pose.selector.rotate_output), element,
+			float(pose.tilt_detent), float(pose.rotate_detent), preview])
+	return "\n".join(rows) + "\n"
+
+func csv_field(value: String) -> String:
+	return "\"" + value.replace("\"", "\"\"") + "\""
 
 func selector_labels(ids: Array) -> String:
 	var labels := PackedStringArray()

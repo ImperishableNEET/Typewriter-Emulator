@@ -31,7 +31,7 @@ try {
         throw "Hilda carriage check failed. See $log"
     }
     Write-Host "HILDA_CARRIAGE_OK ($log)"
-    foreach ($check in @{operator='HILDA_PARITY_OK'; documents='HILDA_DOCUMENTS_OK'; pointer='HILDA_POINTER_OK'; escapement='HILDA_ESCAPEMENT_OK'; inspection='HILDA_INSPECTION_OK'; correcting_space='HILDA_CORRECTING_SPACE_OK'; backspace='HILDA_BACKSPACE_OK'; ribbon='HILDA_RIBBON_OK'; postcard_flex='HILDA_POSTCARD_FLEX_OK'}.GetEnumerator()) {
+    foreach ($check in @{operator='HILDA_PARITY_OK'; documents='HILDA_DOCUMENTS_OK'; pointer='HILDA_POINTER_OK'; escapement='HILDA_ESCAPEMENT_OK'; inspection='HILDA_INSPECTION_OK'; correcting_space='HILDA_CORRECTING_SPACE_OK'; backspace='HILDA_BACKSPACE_OK'; ribbon='HILDA_RIBBON_OK'; postcard_flex='HILDA_POSTCARD_FLEX_OK'; paper_edges='HILDA_PAPER_EDGES_OK'}.GetEnumerator()) {
         $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $folder.FullName $check.Key)).FullName
         $log = Join-Path $folder.FullName "$($check.Key).log"
         & $engine --headless --main-pack $candidate --quit-after 1200 --script (Join-Path $PSScriptRoot "$($check.Key).gd") *> $log

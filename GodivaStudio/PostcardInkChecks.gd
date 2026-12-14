@@ -11,6 +11,27 @@ func check(condition:bool,message:String):
 	failures+=1
 	push_error(message)
 
+func ink_pixels(image: Image) -> int:
+	var count := 0
+	for y in range(40,95):
+		for x in image.get_width():
+			if image.get_pixel(x,y).r < .94: count+=1
+	return count
+
+func edge_strike(writer, target_x: float) -> int:
+	writer.reset("Postcard")
+	writer.data.alignment=0.
+	writer.data.left=writer.rail_left()
+	writer.data.right=writer.rail_right()
+	writer.move_col(0)
+	var nominal_x: float = writer.MARGIN + writer.PITCH*.5
+	writer.data.paper_side=(nominal_x-target_x)*.025/writer.PITCH
+	var ribbon_before: float = writer.data.ribbon_pos
+	var event: Dictionary = writer.action("m",1000)
+	check(not event.is_empty() and writer.data.col==1 and writer.data.ribbon_pos!=ribbon_before,
+		"paper edges do not interrupt the mechanical strike or ribbon feed")
+	return ink_pixels(writer.raster)
+
 func run():
 	var godiva=load("res://machines/godiva/Godiva.tres")
 	var writer=Writer.new(godiva.load_manifest(),godiva)
@@ -49,6 +70,13 @@ func run():
 	writer.postcard_registration=Vector2(.025,.025)
 	var letter:Dictionary=writer.action("a",1000)
 	check(is_zero_approx(letter.dx) and is_zero_approx(letter.dy),"letter stock keeps the existing ink placement")
+
+	var full := edge_strike(writer,60.)
+	for edge in [0.,740.]:
+		var direction := -1. if edge == 0. else 1.
+		var partial := edge_strike(writer,edge)
+		check(partial>0 and partial<full,"Godiva deposits only the part of the letter over the postcard edge")
+		check(edge_strike(writer,edge+direction*25.)==0,"Godiva leaves the postcard blank after a bare-platen strike")
 
 	var hilda=load("res://machines/hilda/Hilda.tres")
 	var hilda_writer=Writer.new(hilda.load_manifest(),hilda)

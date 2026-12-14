@@ -84,7 +84,7 @@ func _ready():
 	font_serif.font_names=PackedStringArray(["Georgia","Times New Roman"]);font_ui.font_names=PackedStringArray(["Segoe UI","Arial"])
 	var theme_local=Theme.new();theme_local.default_font=font_ui;theme_local.default_font_size=15;theme=theme_local
 	writer=Writer.new(machine_profile.load_manifest(),machine_profile)
-	if not test_mode and not writer.load_file(machine_profile.autosave_path):writer.load_file(machine_profile.autosave_path+".bak")
+	if not test_mode:writer.load_autosave(machine_profile.autosave_path)
 	if not test_mode:preload("res://machines/MachineShelf.gd").collect_pages(writer)
 	var config=ConfigFile.new()
 	if config.load("user://keys.cfg")==OK:

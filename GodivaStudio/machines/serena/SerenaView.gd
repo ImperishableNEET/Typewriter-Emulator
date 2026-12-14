@@ -68,6 +68,7 @@ var active_line := 0.0
 var paper_offset := 0.0
 var paper_skew := 0.0
 var paper_loaded := true
+var postcard := false
 var platen_turn := 0.0
 var bail_roller_turn := 0.0
 var feed_roller_turn := 0.0
@@ -243,6 +244,10 @@ func register_pointer_targets(model: Node3D) -> void:
 			["platen", "Platen"], ["deflector", "PaperDeflector"], ["cardholder", "CorrectingCardholder"],
 			["front_roll", "FeedRollFront"], ["rear_roll", "FeedRollRear"], ["case", "CaseShell"], ["bottom", "BottomPan"]]:
 		pointer.add_target(pair[0], parts.get(pair[1]))
+	# Printed markings move with the latch and are part of its click surface.
+	if parts.has("ElementReleaseTab"):
+		for marking in parts.ElementReleaseTab.find_children("*", "MeshInstance3D", true, false):
+			pointer.add_target("element_latch", marking)
 	for pair in [["platen_left_latch", "PlatenLatchLeft"], ["platen_right_latch", "PlatenLatchRight"]]:
 		var latch: Node3D = parts.get(pair[1])
 		if latch:
@@ -370,7 +375,7 @@ func bind_selector(mesh: Node3D):
 		parts.ElementReleaseTab = release
 		rest.ElementReleaseTab = release.transform
 	for pattern in ["*side*cheek*", "Continuous enamel cabinet", "Key well",
-			"Inset black bottom pan", "SerenaCover"]:
+			"Inset black bottom pan", "Painted lower pan return", "Rear mains cord", "SerenaCover"]:
 		for child in mesh.find_children(pattern, "Node3D", true, false):
 			selector_case.append(child)
 	for pattern in ["Key *", "Legend *", "Rubber foot*", "Frame bed", "Dual pitch margin scale",
@@ -485,23 +490,33 @@ func in_paper_throat(pixel: Vector2) -> bool:
 func paper_grip_at_contact(origin_units: int) -> Vector2:
 	return paper_flex.registration_at(float(origin_units)*MM_PER_UNIT/10.)
 
+func stock_width() -> float:
+	return Ink.stock_bounds(postcard).size.x * CM_PER_PIXEL
+
 func paper_top() -> float:
-	return INITIAL_PAPER_TOP + active_line * Ink.LINE_PIXELS * CM_PER_PIXEL / SHEET_RADIUS
+	var start := PRINT_ANGLE - Ink.POSTCARD_BOUNDS.position.y * CM_PER_PIXEL / SHEET_RADIUS if postcard else INITIAL_PAPER_TOP
+	return start + active_line * Ink.LINE_PIXELS * CM_PER_PIXEL / SHEET_RADIUS
+
+func paper_bottom() -> float:
+	if postcard:
+		return maxf(PAPER_BOTTOM, paper_top() - Ink.POSTCARD_BOUNDS.size.y * CM_PER_PIXEL / SHEET_RADIUS)
+	return PAPER_BOTTOM
 
 func update_paper_mesh():
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var top := paper_top()
-	if top <= PAPER_BOTTOM:
+	var bottom := paper_bottom()
+	if top <= bottom:
 		platen_paper.mesh = null
 		return
-	append_paper_surface(surface, -STOCK_WIDTH / 2.0, STOCK_WIDTH / 2.0,
-		top, PAPER_BOTTOM, top, PAPER_BOTTOM, SHEET_RADIUS)
+	append_paper_surface(surface, -stock_width() / 2.0, stock_width() / 2.0,
+		top, bottom, top, bottom, SHEET_RADIUS)
 	platen_paper.mesh = surface.commit()
 
 func set_impressions(marks: Array[Dictionary], glyphs: Dictionary, baseline: float,
 		inferred_glyphs: Dictionary = {}):
-	if not model_available or not paper_ink.update(marks, specimen, glyphs, baseline, inferred_glyphs):
+	if not model_available or not paper_ink.update(marks, specimen, glyphs, baseline, inferred_glyphs, postcard):
 		return
 	source_baseline = baseline
 	ink_material.albedo_texture = paper_ink.texture
@@ -518,7 +533,7 @@ func update_ink_mesh():
 		(active_line - paper_ink.first_line) * Ink.LINE_PIXELS) * angle_per_pixel
 	var bottom := top - height * angle_per_pixel
 	var visible_top := minf(top, paper_top())
-	var visible_bottom := maxf(bottom, PAPER_BOTTOM)
+	var visible_bottom := maxf(bottom, paper_bottom())
 	if visible_top <= visible_bottom:
 		return
 
@@ -715,6 +730,11 @@ func set_paper_pose(pose: Dictionary):
 	var next_offset := float(hand.get("paper_offset", pose.get("paper_offset", 0.0)))
 	var next_skew := float(hand.get("paper_skew", pose.get("paper_skew", 0.0)))
 	var loaded := bool(pose.get("paper_loaded", true))
+	var next_postcard := bool(pose.get("postcard", false))
+	var stock_changed := postcard != next_postcard
+	postcard = next_postcard
+	if stock_changed and loose_stock.mesh is PlaneMesh:
+		loose_stock.mesh.size = Vector2(Ink.stock_bounds(postcard).size) * CM_PER_PIXEL
 	var sheet_delta := line - active_line if loaded == paper_loaded else 0.0
 	if loaded != paper_loaded:
 		if skip_sheet_animation:
@@ -732,7 +752,7 @@ func set_paper_pose(pose: Dictionary):
 		loose_stock.position = PLATEN_CENTER + Vector3(float(hand.get("insert_offset", 0.0)), 7.3, -4.3)
 	loose_stock.rotation.y = 0.0 if hand.get("insert", false) else 0.64
 	loose_stock.rotation.x = -0.62 if hand.get("insert", false) else 0.0
-	if not is_equal_approx(line, active_line) or not is_equal_approx(next_offset, paper_offset) or not is_equal_approx(next_skew, paper_skew):
+	if stock_changed or not is_equal_approx(line, active_line) or not is_equal_approx(next_offset, paper_offset) or not is_equal_approx(next_skew, paper_skew):
 		active_line = line
 		paper_offset = next_offset
 		paper_skew = next_skew

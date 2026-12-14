@@ -43,8 +43,7 @@ var straighten_sheet_button: Button
 
 func _ready():
 	writer = Writer.new(machine_profile.load_manifest(), machine_profile)
-	if not writer.load_file(machine_profile.autosave_path):
-		writer.load_file(machine_profile.autosave_path + ".bak")
+	writer.load_autosave(machine_profile.autosave_path)
 	Shelf.collect_pages(writer)
 	var bg := ColorRect.new()
 	bg.color = Color("#202b2c")

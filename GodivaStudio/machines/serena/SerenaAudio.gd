@@ -166,8 +166,9 @@ func crossed(previous: float, next: float, point: float) -> bool:
 	return previous < point and next >= point
 
 func on_contact(event: Dictionary):
-	var tag := "print" if event.paper_loaded else "bare_print"
-	if event.correcting:
+	var paper_contact := bool(event.get("paper_contact", event.paper_loaded))
+	var tag := "print" if paper_contact else "bare_print"
+	if event.correcting and paper_contact:
 		tag = "lift_contact"
 	var impact_db := (float(event.get("impression_setting", 3)) - 3.0) * 1.5
 	one_shot(tag, carrier_location(event.origin), 0.94 * db_to_linear(impact_db))

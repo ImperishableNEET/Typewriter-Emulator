@@ -73,18 +73,19 @@ static func sheet_point(writer,flat:Vector2)->Vector2:
 	return flat.rotated(float(writer.data.paper_skew))+Vector2(writer.data.paper_side,0)
 
 static func material_pixel(writer,pixel:Vector2)->Vector2:
-	var pitch=.025/float(writer.PITCH)
-	var base=writer.BASE+float(writer.data.half)*writer.LEADING*.5
+	return material_pixel_at_feed(writer,pixel,float(writer.data.half))
+
+static func material_pixel_at_feed(writer,pixel:Vector2,half:float)->Vector2:
+	var column_pitch := .0254 if writer.machine_profile.id == "hilda" else .025
+	var pitch=column_pitch/float(writer.PITCH)
+	var base=writer.BASE+half*writer.LEADING*.5
 	var translated=Vector2((pixel.x-writer.dimensions().x*.5)*pitch,(base-pixel.y)*pitch)
 	var local=(translated-Vector2(writer.data.paper_side,0)).rotated(-float(writer.data.paper_skew))
 	return Vector2(local.x/pitch+writer.dimensions().x*.5,base-local.y/pitch)
 
-static func register_strike(writer,e:Dictionary):
-	if is_zero_approx(writer.data.paper_side) and is_zero_approx(writer.data.paper_skew):return
+static func strike_registration(writer,e:Dictionary)->Vector2:
 	var nominal=Vector2(writer.MARGIN+(e.col+.5)*writer.PITCH,writer.BASE+float(e.half)*writer.LEADING*.5)
-	var delta=material_pixel(writer,nominal)-nominal
-	e.dx+=delta.x
-	e.dy+=delta.y
+	return material_pixel_at_feed(writer,nominal,float(e.half))-nominal
 
 func setup(host,owner):
 	machine=host

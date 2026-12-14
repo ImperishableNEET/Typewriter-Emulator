@@ -7,6 +7,8 @@ const LINE_UNITS := 20.0
 const LINE_PIXELS := int(LINE_UNITS * PIXELS_PER_UNIT)
 
 const PIXELS_PER_CM := 384.0 / 2.54
+const SPECIMEN_BASELINE := 36.0
+const POSTCARD_BOUNDS := Rect2i(-1152, -128, 2304, 1536)
 const STOCK_BOUNDS := Rect2i(-2112, -128, 4224, 3264)
 
 var texture: ImageTexture
@@ -15,6 +17,10 @@ var first_line := 0.0
 var provisional_color := Color("#242420")
 var history: Array[Dictionary] = []
 var masks: Dictionary = {}
+var stock := STOCK_BOUNDS
+
+static func stock_bounds(postcard: bool) -> Rect2i:
+	return POSTCARD_BOUNDS if postcard else STOCK_BOUNDS
 
 func tint_inferred(color: Color):
 	if provisional_color == color:
@@ -25,9 +31,11 @@ func tint_inferred(color: Color):
 	texture = null
 
 func update(marks: Array[Dictionary], atlas: Texture2D, glyphs: Dictionary, baseline: float,
-		inferred_glyphs: Dictionary = {}) -> bool:
-	if history == marks:
+		inferred_glyphs: Dictionary = {}, postcard := false) -> bool:
+	var bounds_on_stock := stock_bounds(postcard)
+	if history == marks and stock == bounds_on_stock:
 		return false
+	stock = bounds_on_stock
 	history = marks.duplicate(true)
 	texture = null
 	if history.is_empty():
@@ -37,7 +45,7 @@ func update(marks: Array[Dictionary], atlas: Texture2D, glyphs: Dictionary, base
 	var footprints: Array[Rect2i] = []
 	var bounds := Rect2i()
 	for mark in history:
-		var rect := footprint(mark, baseline)
+		var rect := footprint(mark, baseline, stock)
 		footprints.append(rect)
 		if rect.has_area():
 			bounds = bounds.merge(rect) if bounds.has_area() else rect
@@ -119,33 +127,33 @@ func adjust_transfer(mask: Image, setting: int):
 				ink.a = clampf(ink.a * density, 0.0, 1.0)
 				mask.set_pixel(x, y, ink)
 
-func contact(mark: Dictionary) -> Vector2:
+static func contact(mark: Dictionary) -> Vector2:
 	var side := float(mark.get("paper_offset", 0.0))
 	var machine := Vector2(float(mark.position) * PIXELS_PER_UNIT - side * PIXELS_PER_CM,
 		float(mark.get("line", 0.0)) * LINE_PIXELS)
 	return machine.rotated(-float(mark.get("paper_skew", 0.0))) + grip_offset(mark)
 
-func grip_offset(mark: Dictionary) -> Vector2:
+static func grip_offset(mark: Dictionary) -> Vector2:
 	# Translate back from the fixed type guide into the moving sheet. An
 	# upward sheet shift places both ribbon and tape lower on the stock.
 	var grip := Vector2(-float(mark.get("grip_dx", 0.0)), float(mark.get("grip_feed", 0.0))) * PIXELS_PER_CM
 	return grip.rotated(-float(mark.get("paper_skew", 0.0)))
 
-func placement(mark: Dictionary, grip: Vector2) -> Vector2:
+static func placement(mark: Dictionary, grip: Vector2) -> Vector2:
 	var origin := contact(mark)
 	if float(mark.get("paper_skew", 0.0)) == 0.0 and not grip.is_equal_approx(grip.round()):
 		# Start from the exact old aligned raster when applying subpixel slip.
 		return (origin - grip).round() + grip
 	return origin
 
-func footprint(mark: Dictionary, baseline: float) -> Rect2i:
+static func footprint(mark: Dictionary, baseline: float, bounds_on_stock := STOCK_BOUNDS) -> Rect2i:
 	var grip := grip_offset(mark)
 	var fractional := not grip.is_equal_approx(grip.round())
 	var origin := placement(mark, grip)
 	var angle := -float(mark.get("paper_skew", 0.0))
 	var bearing := Vector2(CELL.x / 2.0, baseline)
 	if angle == 0.0 and not fractional:
-		return Rect2i(Vector2i(origin.round() - bearing.round()), CELL).intersection(STOCK_BOUNDS)
+		return Rect2i(Vector2i(origin.round() - bearing.round()), CELL).intersection(bounds_on_stock)
 	var corner := origin + (-bearing).rotated(angle)
 	var bounds := Rect2(corner, Vector2.ZERO)
 	for edge in [Vector2(CELL.x, 0), Vector2(0, CELL.y), Vector2(CELL)]:
@@ -153,7 +161,7 @@ func footprint(mark: Dictionary, baseline: float) -> Rect2i:
 	if fractional:
 		bounds = bounds.grow(1.0)
 	var start := Vector2i(bounds.position.floor())
-	return Rect2i(start, Vector2i(bounds.end.ceil()) - start).intersection(STOCK_BOUNDS)
+	return Rect2i(start, Vector2i(bounds.end.ceil()) - start).intersection(bounds_on_stock)
 
 func sample_mask(mask: Image, local: Vector2, fractional: bool) -> Color:
 	var cell := Rect2i(Vector2i.ZERO, CELL)

@@ -20,6 +20,14 @@ func _initialize():
 	check(hand.turn_by_hand(40.0), "An idle service wheel turns the operational shaft")
 	check(hand.operational_angle == 40.0 and hand.pose({}, 1.0).shaft == 0.0, "The sleeve remains at the stop")
 	for cycle_index in 2:
+		if cycle_index == 1:
+			# Select uppercase under power, then compare the same case by hand.
+			hand.set_power(true)
+			for machine in [hand, motor]:
+				machine.set_shift(true)
+				machine.tick(1.0)
+			hand.set_power(false)
+			hand.tick(1.0)
 		hand.hand_lockout_held = true
 		check(hand.strike("t"), "The released keyboard trips the clutch")
 		hand.hand_lockout_held = false
@@ -33,7 +41,8 @@ func _initialize():
 			motor.tick(increment / motor.drive_speed())
 			var manual_pose := hand.pose(hand.active, hand.phase)
 			var powered_pose := motor.pose(motor.active, motor.phase)
-			for field in ["shaft", "rocker", "detent", "clutch_release", "check_pawl", "sleeve_lead"]:
+			for field in ["shaft", "rocker", "tilt", "rotate", "tilt_detent", "rotate_detent",
+					"clutch_release", "check_pawl", "sleeve_lead"]:
 				check(is_equal_approx(manual_pose[field], powered_pose[field]), "Shared manual and powered pose: " + field)
 		check(hand.active.is_empty() and counts.contacts == cycle_index + 1 and counts.escapes == cycle_index + 1,
 			"Exactly one contact and one escape per alternating stop")
@@ -41,6 +50,9 @@ func _initialize():
 		hand.turn_by_hand(230.0)
 		hand.pose(hand.last, 0.86)
 		check(hand.impressions.size() == cycle_index + 1 and hand.print_count == cycle_index + 1, "Idle travel and replay leave the page alone")
+		var expected := "t" if cycle_index == 0 else "T"
+		check(hand.impressions.back().face == expected and motor.impressions.back().face == expected,
+			"Both drives print the same requested face")
 		motor.tick(0.005)
 	print("Cycle clutch baseline ", "failed" if failed else "passed")
 	quit(1 if failed else 0)
