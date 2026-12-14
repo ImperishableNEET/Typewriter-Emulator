@@ -4,7 +4,15 @@ I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her ke
 
 [Download the Windows release](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/latest) · [MIT code license](LICENSE) · [Model and audio licenses](ASSETS.md)
 
-![Hilda typing the quick brown fox pangram](docs/Emulated%20pangram.png)
+## Screenshots
+
+![Serena, the blue IBM Correcting Selectric II, with her cover open beside the impressions panel](docs/screenshots/serena.png)
+
+| Godiva · Hermes 3000 | Hilda · Olympia SM9 De Luxe |
+| --- | --- |
+| ![Godiva’s green Hermes 3000 desk with the mounted sheet and writing controls](docs/screenshots/godiva.png) | ![Hilda’s ivory Olympia SM9 desk with the mounted sheet and writing controls](docs/screenshots/hilda.png) |
+
+[Close-up of Serena’s type element, ribbon cartridge and correction spools](docs/screenshots/serena-ribbon.png)
 
 ## Run
 
