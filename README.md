@@ -14,6 +14,8 @@ I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her ke
 
 [Close-up of Serena’s type element, ribbon cartridge and correction spools](docs/screenshots/serena-ribbon.png)
 
+[Close-up of Godiva’s revised service keys and keywell](docs/screenshots/godiva-service-keys.png)
+
 ## Run
 
 Open `GodivaStudio/project.godot` with Godot **4.4.1** and press **F6** with the desk scene open, or **F5** to run the project. The project includes all three runtime models and the imported source assets Godot needs. Initial import builds the local cache. Blender is optional.

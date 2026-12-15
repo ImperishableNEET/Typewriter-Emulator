@@ -519,7 +519,17 @@ func update_shift_linkage(dt:float,typed_shift:float,typed_stroke:Dictionary={})
 		shared_shift_depth=depth
 		for name in shared_shift_tracks:
 			var frames=shared_shift_tracks[name]
-			groups[name].transform=frames[0].interpolate_with(frames[1],depth)
+			if name.begins_with("shift_part:Shift works | ") and name.ends_with(" balance spring"):
+				# The spring poses contain shear from Stretch To. Blend the full
+				# basis so the fixed hook stays in place across the stroke.
+				var rest: Transform3D=frames[0]
+				var pressed: Transform3D=frames[1]
+				var basis=Basis(rest.basis.x.lerp(pressed.basis.x,depth),
+					rest.basis.y.lerp(pressed.basis.y,depth),
+					rest.basis.z.lerp(pressed.basis.z,depth))
+				groups[name].transform=Transform3D(basis,rest.origin.lerp(pressed.origin,depth))
+			else:
+				groups[name].transform=frames[0].interpolate_with(frames[1],depth)
 	for i in 3:shift_pose[i]=targets[i] if hand_driven else move_toward(shift_pose[i],targets[i],dt*22.)
 	if shift_pose.is_equal_approx(last_shift_pose):return
 	last_shift_pose=shift_pose
