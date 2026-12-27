@@ -1,65 +1,57 @@
 # Typewriter Emulator
 
-I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her keys sounded. Those impressions and recordings are what you see and hear when you type on her in this emulator. You can also sit down at Godiva, my French Canadian Hermes 3000. My third machine, Serena, is a blue IBM Correcting Selectric II. Open her cover and slow down a strike to watch the type element select a character, or backspace and lift an impression with the correction tape.
+Three typewriters from my desk, reconstructed in Godot. Type a line on the Hermes or the Olympia and the whole carriage moves under your hands. Switch to the IBM and the paper stays put while a little metal ball travels across the page.
 
-[Download the Windows release](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/latest) · [MIT code license](LICENSE) · [Model and audio licenses](ASSETS.md)
+**[Download for Windows x64](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Typewriter-Emulator-v0.5.0-Windows-x64.zip)** · [Watch all three with sound (18 seconds)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Three-desks-v0.5.0.mp4) · [What’s new in 0.5.0](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/tag/v0.5.0)
 
-## What’s new in 0.5.0
-
-Try the same line on all three machines, then open the service controls to see how each one advances or corrects the page.
-
-- [Godiva](docs/Godiva-service.md) shows how the universal bar trips the escapement and how a stroke can skip a space or pile letters together.
-- [Hilda](docs/Hilda-service.md) connects a hand return to the drawband and mainspring. Inspect the loose dog and watch the carriage settle.
-- [Serena](docs/Serena-service.md) lets you compare pulley drag and spring tension, reproduce misprints and try a simulated repair.
-
-The service experiments use estimated loads and material properties. They cannot establish a repair diagnosis for a particular machine. See the [release checks](docs/0.5-checks.md) for coverage and limitations.
+Extract the ZIP, open **Typewriter Emulator.exe**, and choose a desk from **Machines**. Each machine keeps its own draft. The app remembers where you left off.
 
 ## See and hear the three desks
 
-[Watch the 18-second demo with sound (MP4)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Three-desks-v0.5.0.mp4) · [Download Windows x64 (ZIP)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Typewriter-Emulator-v0.5.0-Windows-x64.zip)
+### Godiva · Hermes 3000
 
-Each desk types its name and returns to the start of the line. Watch the paper travel on the two manuals. On Serena the paper stays put and the type element travels instead.
-
-| Writing desk | Inside the machine |
+| My French Canadian Hermes with the hood off | Inside the emulator |
 | --- | --- |
-| [![Godiva typing on a fresh sheet](docs/screenshots/godiva-050.jpg)](docs/Godiva-service.md) | ![Godiva’s exposed typebars and ribbon spools](docs/screenshots/godiva-open.png) |
-| [![Hilda with her paper support extended](docs/screenshots/hilda-050.jpg)](docs/Hilda-service.md) | ![Hilda’s selected linkage highlighted in amber](docs/screenshots/hilda-linkage.png) |
-| [![Serena with the cover raised](docs/screenshots/serena-050.jpg)](docs/Serena-service.md) | ![Serena’s carrier during a correction strike](docs/screenshots/serena-correction.png) |
+| ![Godiva with the removable hood beside her mint keyboard](docs/screenshots/godiva-real.jpg) | ![Godiva’s exposed typebars, ribbon and spools](docs/screenshots/godiva-open.png) |
 
-### Serena up close
+**Try making a letter skip.** Open **Machine controls → Machine → Escapement faults** and type QHL on the test strip. Compare a normal stroke with **Skip** and **Pile**. Watch the mechanism leave an extra space or put two letters in the same spot.
 
-| Original Correcting Selectric II | Emulator |
+[Writing desk](docs/screenshots/godiva-050.jpg) · [Service keys](docs/screenshots/godiva-service-keys.png) · [Godiva’s service guide](docs/Godiva-service.md)
+
+### Hilda · Olympia SM9 De Luxe
+
+| My Olympia with the return lever pulled across | Inside the emulator |
 | --- | --- |
-| ![Serena with the original blue case and New Bedford service plaque](docs/screenshots/serena-workshop.jpg) | ![The blue cabinet and keyboard in the emulator](docs/screenshots/serena-case.png) |
-| ![The real Prestige Elite 72 element and ribbon cartridge](docs/screenshots/serena-real.jpg) | ![Simulated type element, ribbon cartridge and correction spools](docs/screenshots/serena-ribbon.png) |
+| ![Hilda’s ivory case, carriage and keyboard from above](docs/screenshots/hilda-real.jpg) | ![Hilda with her paper support extended and a line on the sheet](docs/screenshots/hilda-050.jpg) |
 
-[Godiva’s service keys and keywell](docs/screenshots/godiva-service-keys.png)
+I photographed Hilda’s impressions and recorded her keystrokes. You can hear those recordings as you type and see the little differences between her letters on the page.
 
-## Run
+**Try a carriage return by hand.** Type a few words, pull the lever partway, pause, then finish the return. Open **Machine → Escapement study** to follow a single key through the linkage.
 
-Open `GodivaStudio/project.godot` with Godot **4.4.1** and press **F6** with the desk scene open, or **F5** to run the project. The project includes all three runtime models and the imported source assets Godot needs. Initial import builds the local cache. Blender is optional.
+[Recorded strikes](docs/Recorded%20strikes.md) · [Key linkage](docs/screenshots/hilda-linkage.png) · [Hilda’s service guide](docs/Hilda-service.md)
 
-Choose **Machines → Hilda**, then **Open cover** and **Type pangram**. You can type, click a cap, hold Shift for its other face, or open **Key guide**. The **Olympia layout** maps physical computer key positions to Hilda’s photographed caps. Ctrl+Alt+Shift with Q, H, T or P gives ¼, ½, ¾ or ¢. Godiva has her own bindings under **Machine controls**. Each desk keeps its mounted draft. Godiva and Hilda share a finished-sheet stack. Serena keeps her own stack.
+### Serena · IBM Correcting Selectric II
 
-[Full Olympia keyboard proof](docs/Keyboard%20proof.png) · [Hilda’s recorded strikes](docs/Recorded%20strikes.md)
+| My Selectric with the New Bedford service plaque | Inside the emulator |
+| --- | --- |
+| ![Serena’s blue cabinet and black keyboard](docs/screenshots/serena-workshop.jpg) | ![Reconstructed cabinet, controls and keyboard](docs/screenshots/serena-case.png) |
+| ![Prestige Elite 72 element and ribbon cartridge on the original machine](docs/screenshots/serena-real.jpg) | ![Simulated element, cartridge and correction spools](docs/screenshots/serena-ribbon.png) |
 
-On Hilda, choose **View → Carriage close-up** for the return lever, spacing selector and platen knobs. Enter returns the carriage. The selector offers single, 1½, double and free settings. Turn either knob to move the sheet, or use Alt+Up/Down for a half-line adjustment.
+**Try diagnosing a misprint.** On my machine the ball would snap back toward two o’clock, and typing T and t could produce U, u, k or X. In **Service parts → Simulated repair**, clear the pulley rub first, then correct the indexing. Compare the letters after each change.
 
-To register a form between lines, Ctrl-drag Hilda’s left platen knob or drag it outward first and then turn it. Release it at the desired height. The next carriage return preserves that baseline offset. Right-click during the adjustment to cancel.
+[Writing desk](docs/screenshots/serena-050.jpg) · [Correction strike](docs/screenshots/serena-correction.png) · [Serena’s service guide](docs/Serena-service.md)
 
-Use the paper rest control below Hilda’s desk to fold, raise, or extend the graduated support. The mounted sheet follows it as it rises. [Hilda’s revised ivory cover and extended paper rest](docs/Hilda%20paper%20support.png)
+## Writing and repair
 
-On Godiva and Hilda, **Ctrl+.** clears all tab stops, **Ctrl+=** sets a stop at the current column, and **Ctrl+-** clears that stop. Press **Tab** between entries to type aligned columns. You can also click Hilda’s **set** and **clear** keys beside the spacebar and her **TAB** key at the top right. [Hilda’s typed table](docs/Tab%20stop%20proof.png) On Serena, use **Ctrl+=** to set a stop and **Ctrl+-** to operate the clear control.
+The [writing desk guide](docs/controls.md) covers keyboard layouts, tab stops, paper handling and margins. Godiva and Hilda share a stack of finished sheets. Serena keeps her own.
 
-The app reopens the last desk selected from **Machines**. On Serena, replay a print stroke in **View → Type element detents** to compare a fixed rotate offset or slow spring take-up, or copy the modeled selector trace.
+The service studies combine reference drawings with estimated dimensions, loads and material properties. Serena’s simulated repair explores one explanation for the misprints. The cause on the original machine is still unconfirmed.
 
-## Paper and margins
-
-Drag the free end of the sheet on Hilda or Serena, or load Godiva’s one-roller postcard. Ctrl on release holds a bend. Double-clicking the mounted sheet or selecting **Straighten sheet** reseats it. Godiva’s flying margins and Hilda’s riders use the same carriage travel on a postcard and on letter paper. Serena’s margin stops run across her 13-inch scale at either pitch.
-
-[Compare the paper pulls on Hilda and Serena](docs/paper-contact-review.jpg) · [Simulation roadmap](docs/roadmap.md)
+[Release checks](docs/0.5-checks.md) · [Roadmap](docs/roadmap.md) · [MIT code license](LICENSE) · [Asset licenses](ASSETS.md)
 
 ## Build and verify on Windows
+
+Open `GodivaStudio/project.godot` with Godot **4.4.1** and press **F6** with the desk scene open, or **F5** to run the project. The project includes all three runtime models and the imported source assets Godot needs. Initial import builds the local cache. Blender is optional.
 
 Install Godot 4.4.1 and its matching Windows export templates. From the repository root in PowerShell, set `$godot` to the console executable.
 
@@ -78,7 +70,7 @@ Tests use a temporary Windows profile to protect mounted drafts. The optional Wi
 
 ## Assets and edition differences
 
-The public-source edition uses a synthesized Godiva backspace and authored timing defaults. Hilda uses six takes extracted from the owner’s recording. The public tree contains derived impressions, cropped proof images and machine sounds. The owner’s original photographs, raw phone video and research records stay in the authoring archive.
+The public-source edition uses a synthesized Godiva backspace and authored timing defaults. Hilda uses six takes extracted from the owner’s recording. The public tree includes selected photographs with metadata removed, derived impressions, proof images and machine sounds. The owner’s original photographs, raw phone video and research records stay in the authoring archive.
 
 The [Blender builder](Source/hilda/build_hilda.py) generates Hilda’s editable scene and runtime GLB. To create both, run `blender --background --factory-startup --python-exit-code 1 --python Source/hilda/build_hilda.py` with Blender 5.0.1. The Godiva runtime uses `assets/machine.json` and `assets/machine.bin`. Her private editable scene contains embedded research and reference materials. The extraction scripts for Hilda document the optical and audio processing and require the original owner media to regenerate the shipped derivatives.
 
