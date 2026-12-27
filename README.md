@@ -4,7 +4,7 @@ I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her ke
 
 [Download the Windows release](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/latest) · [MIT code license](LICENSE) · [Model and audio licenses](ASSETS.md)
 
-## 0.5.0 preview
+## What’s new in 0.5.0
 
 Try the same line on all three machines, then open the service controls to see how each one advances or corrects the page.
 
@@ -12,19 +12,28 @@ Try the same line on all three machines, then open the service controls to see h
 - [Hilda](docs/Hilda-service.md) connects a hand return to the drawband and mainspring. Inspect the loose dog and watch the carriage settle.
 - [Serena](docs/Serena-service.md) lets you compare pulley drag and spring tension, reproduce misprints and try a simulated repair.
 
-The service experiments use estimated loads and material properties. They cannot establish a repair diagnosis for a particular machine. See the [candidate checks](docs/0.5-checks.md) for coverage and limitations.
+The service experiments use estimated loads and material properties. They cannot establish a repair diagnosis for a particular machine. See the [release checks](docs/0.5-checks.md) for coverage and limitations.
 
-## Screenshots
+## See and hear the three desks
 
-![Serena, the blue IBM Correcting Selectric II, with her cover open beside the impressions panel](docs/screenshots/serena.png)
+[Watch the 18-second demo with sound (MP4)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Three-desks-v0.5.0.mp4) · [Download Windows x64 (ZIP)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Typewriter-Emulator-v0.5.0-Windows-x64.zip)
 
-| Godiva · Hermes 3000 | Hilda · Olympia SM9 De Luxe |
+Each desk types its name and returns to the start of the line. Watch the paper travel on the two manuals. On Serena the paper stays put and the type element travels instead.
+
+| Writing desk | Inside the machine |
 | --- | --- |
-| ![Godiva’s green Hermes 3000 desk with the mounted sheet and writing controls](docs/screenshots/godiva.png) | ![Hilda’s ivory Olympia SM9 desk with the mounted sheet and writing controls](docs/screenshots/hilda.png) |
+| [![Godiva typing on a fresh sheet](docs/screenshots/godiva-050.jpg)](docs/Godiva-service.md) | ![Godiva’s exposed typebars and ribbon spools](docs/screenshots/godiva-open.png) |
+| [![Hilda with her paper support extended](docs/screenshots/hilda-050.jpg)](docs/Hilda-service.md) | ![Hilda’s selected linkage highlighted in amber](docs/screenshots/hilda-linkage.png) |
+| [![Serena with the cover raised](docs/screenshots/serena-050.jpg)](docs/Serena-service.md) | ![Serena’s carrier during a correction strike](docs/screenshots/serena-correction.png) |
 
-[Close-up of Serena’s type element, ribbon cartridge and correction spools](docs/screenshots/serena-ribbon.png)
+### Serena up close
 
-[Close-up of Godiva’s revised service keys and keywell](docs/screenshots/godiva-service-keys.png)
+| Original Correcting Selectric II | Emulator |
+| --- | --- |
+| ![Serena with the original blue case and New Bedford service plaque](docs/screenshots/serena-workshop.jpg) | ![The blue cabinet and keyboard in the emulator](docs/screenshots/serena-case.png) |
+| ![The real Prestige Elite 72 element and ribbon cartridge](docs/screenshots/serena-real.jpg) | ![Simulated type element, ribbon cartridge and correction spools](docs/screenshots/serena-ribbon.png) |
+
+[Godiva’s service keys and keywell](docs/screenshots/godiva-service-keys.png)
 
 ## Run
 

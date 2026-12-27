@@ -1,6 +1,6 @@
 # Godiva | Hermes 3000 service edition
 
-Local 0.5.0 Windows build. Select Godiva and open Settings → Machine.
+0.5.0 Windows build. Select Godiva and open Settings → Machine.
 
 ## Try a service check
 
