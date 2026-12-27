@@ -4,6 +4,10 @@ The local Godot project includes Godiva (Hermes 3000), Hilda (Olympia SM9 De Lux
 
 ## Current features
 
+Godiva’s carriage support geometry and service-key openings have been revised. The keywell now shows individual service-key stems, a chassis guide and a painted apron with clearance for the moving controls. The Shift balance springs keep their fixed hooks in place through the stroke. The model’s visible geometry can help identify the assemblies. Exact internal seat profiles and hidden linkage connections still need measurements from the physical machine.
+
+The next Hilda milestone is a hand-driven carriage return. The operator should be able to index the paper, pause partway home, and finish the return from the visible lever. Later work covers continuous Shift, stroke inspection and replay, and service access grounded in photos of Hilda.
+
 The app reopens the last selected desk. The startup regression covers all three machines, invalid preferences and the original Godiva diagnostic entry points. Serena’s detent close-up shows the selected glyph, recorded case, cycle position and live selector travel against the target. [Startup verification](../Baseline/VerifyStartupDesk.ps1) · [Detent view verification](../Baseline/Serena/detent_view.gd)
 
 The packaged two-process test writes and finishes one sheet per machine, leaves a second draft mounted on each, closes on Serena and relaunches there. It compares draft pixels, finished pages, ribbon and correction-tape state, and verifies that the manuals share their stack while Serena retains her own. Godiva and Hilda preserve the good backup on the first autosave after recovery. [Packaged session verification](../Baseline/VerifyMediaPersistence.ps1)
