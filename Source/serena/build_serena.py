@@ -63,7 +63,7 @@ blue.node_tree.links.new(noise.outputs["Fac"], bump.inputs["Height"])
 blue.node_tree.links.new(bump.outputs["Normal"], blue.node_tree.nodes.get("Principled BSDF").inputs["Normal"])
 black = mat("Charcoal casting", (.022,.024,.025), .35)
 rubber = mat("Graphite rubber", (.012,.013,.014), 0, .79)
-keys = mat("Dark umber key plastic", (.041,.033,.028), .08, .34)
+keys = mat("Black key plastic", (.015,.014,.014), .08, .34)
 ivory = mat("Warm ivory legends", (.88,.81,.66))
 steel = mat("Nickel steel", (.53,.55,.56), .83,.26)
 alloy = mat("Carrier alloy", (.28,.30,.31), .65)
@@ -271,6 +271,9 @@ for sign in (-1,1):
 
 # The separate line finder lies ahead of the rear control pair on the right cheek.
 cut(bonnet,"Line finder slot",(23.10,8.20,16.1),(.68,2.48,2.6))
+# Dual-pitch machines carry the half-backspace lever in the matching left slot.
+# IBM operating instructions, printed p. 15. Owner photos 1000162730 and 1000162731.
+cut(bonnet,"Half backspace slot",(-23.10,8.20,16.1),(.68,2.48,2.6))
 rim = casting.modifiers.new("Broken aperture edges", 'BEVEL')
 rim.width = .045
 rim.segments = 3
@@ -280,6 +283,9 @@ normal.keep_sharp = True
 box("Line finder slot bed",(23.10,8.20,15.14),(.62,2.44,.24),black)
 finder=empty("SerenaLineFinder",(23.10,8.20,14.83))
 attach(box("Line finder blade",(23.10,8.47,16.13),(.36,.54,1.35),steel,.08),finder)
+box("Line finder slot bed left",(-23.10,8.20,15.14),(.62,2.44,.24),black)
+half=empty("SerenaHalfBackspace",(-23.10,8.20,14.83))
+attach(box("Half backspace blade",(-23.10,8.47,16.13),(.36,.54,1.35),steel,.08),half)
 
 group("02 • Hinged ribbon cover")
 pivot = empty("SerenaCover",(0,12.65,16.06))
@@ -456,6 +462,11 @@ for sign in (-1,1):
         [(6.16,13.19),(6.55,13.13),(bail_y+.29,bail_z+.62),
          (bail_y-.06,bail_z+.78),(bail_y-.24,bail_z+.05)],steel,.07)
     attach(arm,bail)
+    # Upright grip visible beside each outer roller in owner image 1000162731.
+    grip=section("Paper bail support arm grip",x-.32,x+.32,
+        [(bail_y-.15,bail_z+.26),(bail_y+.09,bail_z+.26),
+         (bail_y-.26,bail_z+1.64),(bail_y-.48,bail_z+1.64)],steel,.055)
+    attach(grip,bail)
 attach(shaft("Paper bail rod",(0,bail_y,bail_z),.13,38.8,steel),bail)
 for x,side in ((-14.1,"Left"),(11.6,"Right")):
     roll=empty("SerenaBailRoller"+side,(x,bail_y,bail_z))

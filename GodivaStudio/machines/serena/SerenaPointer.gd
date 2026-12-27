@@ -5,6 +5,7 @@ const Stroke := preload("res://machines/PointerStroke.gd")
 const HOLD_KEYS := ["left_shift", "right_shift", "exp", "tab_clear"]
 const MARGIN_LEVERS := {"margin_left_lift": "left_margin", "margin_right_lift": "right_margin"}
 const PAPER_TARGETS := {
+	"half_backspace": "Half backspace · pull toward you and hold while typing",
 	"paper_edge_guide": "Paper edge guide · slide along the rear table to register incoming stock",
 	"copy_setting": "Multiple copy control · drag toward the rear for thicker stock (A–E)",
 	"impression_setting": "Impression control · drag between 1 and 5 to adjust the powered strike",

@@ -41,6 +41,20 @@ func run():
 		push_error("Stepping through an H must finish exactly one character")
 		quit(1)
 		return
+	var before: PackedByteArray = desk.writer.raster.get_data()
+	var ribbon: float = desk.writer.data.ribbon_pos
+	controls["Replay stroke"].pressed.emit()
+	controls["Step action"].pressed.emit()
+	if rig.queue.is_empty() or rig.elapsed <= 0:
+		push_error("Replay did not enter the paused stroke")
+		quit(1)
+		return
+	for i in 38:
+		controls["Step action"].pressed.emit()
+	if desk.writer.data.col != start + 1 or desk.writer.data.events.size() != 1 or desk.writer.raster.get_data() != before or desk.writer.data.ribbon_pos != ribbon:
+		push_error("Replay changed the page or ribbon")
+		quit(1)
+		return
 	controls["View ▾"].get_popup().id_pressed.emit(0)
 	if rig.inspection_paused or controls["Pause action"].is_visible_in_tree():
 		push_error("Operator view did not resume normal playback")

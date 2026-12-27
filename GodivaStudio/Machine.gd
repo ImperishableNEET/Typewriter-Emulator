@@ -15,6 +15,7 @@ var paper_grabs=preload("res://PaperGrabs.gd").new()
 var postcard_flex=preload("res://PostcardFlex.gd").new()
 var flex_stock: Image
 var hood_grab=preload("res://HoodGrab.gd").new()
+var escapement=preload("res://Escapement.gd").new()
 var key_action=preload("res://KeyActionRig.gd").new()
 var action_grabs=preload("res://ActionGrabs.gd").new()
 var grab_providers=[]
@@ -198,6 +199,7 @@ func setup(w):
 	ribbon_rig.setup(self,meta.ribbon_rig)
 	writer.ribbon_advanced.connect(feed_ribbon)
 	tab_rig.setup(self)
+	escapement.setup(self)
 	carriage_rig.setup(self)
 	touch_lever.setup(self)
 	keys=meta.keys
@@ -240,6 +242,7 @@ func feed_ribbon(distance:float):
 	ribbon_rig.feed_ribbon(distance)
 
 func choose_grab(pos:Vector2)->Dictionary:
+	if rail_view:return {}
 	var radius=minf(size.x,size.y)*.038
 	var best={}
 	for provider in grab_providers:
@@ -354,10 +357,71 @@ func update_sheet():
 			row_index+=1
 	surf.generate_normals();sheet.mesh=surf.commit()
 func update_camera():
+	if rail_view:
+		rail_label.text="Carriage  %+.2f mm     Guides D  %+.2f mm     F2  Exit\n" % [travel*100.,travel*50.] + "Gold guides • Silver rollers • Type or return to move"
 	inspection.update(self)
 	if cut:overview_labels.queue_redraw()
 
+var rail_label:Label
+var rail_materials := {}
+
+func highlight_rails(enabled:bool):
+	for id in carriage_rig.rails:
+		var mesh:MeshInstance3D=groups[id].get_child(0)
+		if not enabled:
+			mesh.material_override=rail_materials[id]
+			continue
+		if rail_materials.has(id):continue
+		rail_materials[id]=mesh.material_override
+		var mat=StandardMaterial3D.new()
+		mat.albedo_color=Color("#aebfc6") if "moving" in id else Color("#586c79")
+		if id.begins_with("sliding:"):mat.albedo_color=Color("#e5a94e")
+		if id.begins_with("rolling:"):mat.albedo_color=Color("#e7f6f8")
+		mat.roughness=.48
+		mat.emission_enabled=true
+		mat.emission=mat.albedo_color
+		mat.emission_energy_multiplier=.24
+		mesh.material_override=mat
+	if not enabled:rail_materials.clear()
+
+var rail_view := false
+var previous_mask:int
+
+func inspect_rails():
+	if not cut: set_cut(true)
+	if not rail_view: previous_mask=camera.cull_mask
+	rail_view=true
+	if not rail_label:
+		rail_label=Label.new()
+		rail_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		rail_label.position=Vector2(14,12)
+		rail_label.add_theme_color_override("font_shadow_color",Color.BLACK)
+		view.add_child(rail_label)
+	rail_label.show()
+	highlight_rails(true)
+	for light in world.get_children():
+		if light is DirectionalLight3D and light.shadow_enabled:
+			light.set_meta("rail_shadow",true)
+			light.shadow_enabled=false
+	camera.cull_mask=carriage_rig.RAIL_LAYER
+	overview_labels.hide()
+	inspection.offset=Vector3(0,-.115,-.845)
+	yaw=.12
+	tilt=.43
+	zoom=4.15
+	update_camera()
+
 func frame_machine():
+	if rail_view:
+		camera.cull_mask=previous_mask
+		rail_view=false
+		rail_label.hide()
+		highlight_rails(false)
+		for light in world.get_children():
+			if light.has_meta("rail_shadow"):
+				light.shadow_enabled=true
+				light.remove_meta("rail_shadow")
+		overview_labels.visible=cut
 	inspection.offset=Vector3(.40,-.06,.20) if cut else DESK_FOCUS
 	zoom=4.85 if cut else OPERATOR_ZOOM
 	tilt=.54 if cut else .64
@@ -519,7 +583,17 @@ func update_shift_linkage(dt:float,typed_shift:float,typed_stroke:Dictionary={})
 		shared_shift_depth=depth
 		for name in shared_shift_tracks:
 			var frames=shared_shift_tracks[name]
-			groups[name].transform=frames[0].interpolate_with(frames[1],depth)
+			if name.begins_with("shift_part:Shift works | ") and name.ends_with(" balance spring"):
+				# The spring poses contain shear from Stretch To. Blend the full
+				# basis so the fixed hook stays in place across the stroke.
+				var rest: Transform3D=frames[0]
+				var pressed: Transform3D=frames[1]
+				var basis=Basis(rest.basis.x.lerp(pressed.basis.x,depth),
+					rest.basis.y.lerp(pressed.basis.y,depth),
+					rest.basis.z.lerp(pressed.basis.z,depth))
+				groups[name].transform=Transform3D(basis,rest.origin.lerp(pressed.origin,depth))
+			else:
+				groups[name].transform=frames[0].interpolate_with(frames[1],depth)
 	for i in 3:shift_pose[i]=targets[i] if hand_driven else move_toward(shift_pose[i],targets[i],dt*22.)
 	if shift_pose.is_equal_approx(last_shift_pose):return
 	last_shift_pose=shift_pose
@@ -590,6 +664,7 @@ func strike(e:Dictionary,slow=false,contact:=Callable()):
 func _process(dt):
 	if not writer or not active:return
 	travel=target_travel if writer.carriage_held() else tab_rig.carriage_position(dt,lerpf(travel,target_travel,1.-exp(-dt*19)))
+	travel=escapement.hand_position(escapement.driven_position(travel,dt))
 	if groups.has("carriage"):groups["carriage"].position.x=travel
 	if groups.has("rear_carriage_cover"):groups.rear_carriage_cover.position.x=travel
 	sheet.position.x=travel
@@ -688,9 +763,11 @@ func _process(dt):
 		var trip=0.
 		for key in depths:
 			if key=="^ / "+char(96):continue
-			var pickup=float(writer.meta.bars.get(key,{}).get("trip_fraction",0.))
-			trip=maxf(trip,clampf(inverse_lerp(pickup,1.,depths[key]),0.,1.))
+			if writer.meta.bars.has(key):
+				var spec=writer.meta.bars[key]
+				trip=maxf(trip,escapement.bar_throw(spec,depths[key],escapement.gap_for(spec,escapement.settings)))
 		depths["@trip"]=trip
+		escapement.update(trip)
 		key_action.update(depths,shift_offset/.066)
 		key_action.highlight(action_grabs.key if cut and grab_owner==action_grabs else (key_grabs.drive_key() if cut and grab_owner==key_grabs else ""))
 		page_stack.update(dt)
@@ -763,6 +840,7 @@ func _get_tooltip(at_position:Vector2)->String:
 	return choose_grab(at_position).get("tip","")
 
 func _gui_input(event):
+	if rail_view and event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:return
 	if double_click_reset.observe(event):
 		accept_event()
 		return

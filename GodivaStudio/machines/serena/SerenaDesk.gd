@@ -30,6 +30,10 @@ var slider := HSlider.new()
 var replay_button: Button
 var rotate_offset_preview := CheckButton.new()
 var rotate_offset_amount := HSlider.new()
+var impressions_panel := VBoxContainer.new()
+var spring_plot := Control.new()
+var release_dialog: AcceptDialog
+var spring_setting := OptionButton.new()
 var slow_takeup_preview := CheckButton.new()
 var copy_selector_trace: Button
 var rate := 1.0
@@ -104,6 +108,7 @@ var analog_control: CheckButton
 var audio_settings := {"volume": 1.0}
 var machine_audio := Audio.new()
 var handling_audio := preload("res://machines/serena/SerenaHandlingAudio.gd").new()
+var materials := preload("res://machines/serena/SerenaMaterials.gd").new()
 var service_menu := MenuButton.new()
 var service_prompt := ConfirmationDialog.new()
 var loaded_media := {}
@@ -200,13 +205,23 @@ func _ready():
 	view.size_flags_horizontal = SIZE_EXPAND_FILL
 	view.size_flags_stretch_ratio = 2.2
 	panels.add_child(view)
+	document_reader = VBoxContainer.new()
+	document_reader.size_flags_horizontal = SIZE_EXPAND_FILL
+	document_reader.custom_minimum_size.x = 300
+	panels.add_child(document_reader)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	document_reader.add_child(scroll)
 	var reader := VBoxContainer.new()
-	document_reader = reader
 	reader.size_flags_horizontal = SIZE_EXPAND_FILL
-	panels.add_child(reader)
-	label(reader, "Impressions", 22)
+	reader.size_flags_vertical = SIZE_EXPAND_FILL
+	scroll.add_child(reader)
+	reader.add_child(impressions_panel)
+	impressions_panel.size_flags_vertical = SIZE_EXPAND_FILL
+	label(impressions_panel, "Impressions", 22)
 	var pages := HFlowContainer.new()
-	reader.add_child(pages)
+	impressions_panel.add_child(pages)
 	browse_button = button(pages, "Finished sheets", browse_stack)
 	prior_page = button(pages, "‹", func(): show_archive(archive_index - 1))
 	next_page = button(pages, "›", func(): show_archive(archive_index + 1))
@@ -218,9 +233,9 @@ func _ready():
 	glyph_sources.tooltip_text = "Show reconstructed glyphs in blue in the close reader"
 	glyph_sources.toggled.connect(sheet.show_glyph_sources)
 	pages.add_child(glyph_sources)
-	reader.add_child(sheet)
+	impressions_panel.add_child(sheet)
 	page_preview = Page.preview()
-	reader.add_child(page_preview)
+	impressions_panel.add_child(page_preview)
 	page_preview.hide()
 	view.media_inventory = mechanism.media_inventory
 	view.setup(mechanism.specification.get("rig", {}), sheet.atlas, mechanism.specification.keys)
@@ -243,7 +258,7 @@ func _ready():
 	machine_audio.setup(view, mechanism, audio_settings)
 	handling_audio.setup(machine_audio, mechanism)
 	service_grab.latch_operated.connect(handling_audio.play)
-	label(reader, "Ruler in inches", 14)
+	label(impressions_panel, "Ruler in inches", 14)
 	reader.add_child(summary)
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	reader.add_child(selector_readout)
@@ -254,11 +269,11 @@ func _ready():
 	rotate_offset_preview.focus_mode = FOCUS_NONE
 	rotate_offset_preview.hide()
 	reader.add_child(rotate_offset_preview)
-	rotate_offset_amount.min_value = -1.0
-	rotate_offset_amount.max_value = 1.0
+	rotate_offset_amount.min_value = -5.0
+	rotate_offset_amount.max_value = 5.0
 	rotate_offset_amount.step = 0.05
 	rotate_offset_amount.value = 1.0
-	rotate_offset_amount.tooltip_text = "Fixed displacement in teeth, from −1 to +1"
+	rotate_offset_amount.tooltip_text = "Fixed displacement from −5 to +5 teeth. For T try −5, −4 and +3."
 	rotate_offset_amount.hide()
 	reader.add_child(rotate_offset_amount)
 	rotate_offset_amount.value_changed.connect(func(_value: float): refresh_display())
@@ -266,15 +281,29 @@ func _ready():
 		if enabled:
 			slow_takeup_preview.set_pressed_no_signal(false)
 		refresh_display())
-	slow_takeup_preview.text = "Preview slow spring take-up"
-	slow_takeup_preview.tooltip_text = "Illustrative element lag when the tape pays out. Detent capture and the resulting print are unresolved."
+	slow_takeup_preview.text = "Rotate spring"
+	slow_takeup_preview.tooltip_text = "Compare spring take-up with the skirt notch reached at detent entry. Estimated capture only."
 	slow_takeup_preview.focus_mode = FOCUS_NONE
 	slow_takeup_preview.hide()
-	reader.add_child(slow_takeup_preview)
+	var spring_row := HBoxContainer.new()
+	reader.add_child(spring_row)
+	spring_row.add_child(slow_takeup_preview)
+	spring_row.add_child(spring_setting)
+	for caption in ["100% reference","50% weak","25% weak","0% detached","5% weak","1% weak"]:
+		spring_setting.add_item(caption)
+	spring_setting.select(2)
+	spring_setting.focus_mode = FOCUS_NONE
+	spring_setting.tooltip_text = "Assumed preload. IBM checks 1⅞–2 lb at the shift arm on half-cycled lowercase m with the head removed. Tape tension is relative."
+	spring_setting.hide()
+	spring_setting.item_selected.connect(func(_i): refresh_display())
 	slow_takeup_preview.toggled.connect(func(enabled: bool):
 		if enabled:
 			rotate_offset_preview.set_pressed_no_signal(false)
 		refresh_display())
+	spring_plot.custom_minimum_size.y = 66
+	spring_plot.tooltip_text = "Gold shows commanded rotation, mint shows the head. The gap includes tape slack and detent correction. Vertical line follows the replay."
+	spring_plot.draw.connect(draw_spring)
+	reader.add_child(spring_plot)
 	copy_selector_trace = button(reader, "Copy selector trace", copy_replay_selector_trace)
 	copy_selector_trace.tooltip_text = "Copy the modeled selector positions and detent travel through this replay as CSV."
 	copy_selector_trace.hide()
@@ -375,8 +404,15 @@ func setup_service_menu(controls: Control):
 	for index in ids.size():
 		popup.add_check_item(view.service.action_label(ids[index]), index)
 	popup.add_separator()
+	add_child(materials)
 	popup.add_item("Center carrier for service", ids.size() + 1)
 	popup.add_item("Move margin stops to track ends", ids.size() + 2)
+	popup.add_item("Materials · type element",ids.size()+3)
+	popup.add_item("Shift release test · T → t",ids.size()+4)
+	popup.add_item("Simulated repair · rotate mechanism",ids.size()+5)
+	popup.add_item("IBM spring scale · lowercase m",ids.size()+8)
+	popup.add_item("Spring vs uniform friction",ids.size()+7)
+	popup.add_item("Keyboard repair check · 88 faces",ids.size()+6)
 	popup.about_to_popup.connect(func():
 		for index in ids.size():
 			var id: String = ids[index]
@@ -384,7 +420,19 @@ func setup_service_menu(controls: Control):
 			popup.set_item_text(index, view.service.action_label(id))
 			popup.set_item_tooltip(index, service_blocker(id)))
 	popup.id_pressed.connect(func(index: int):
-		if index == ids.size() + 1:
+		if index == ids.size()+8:
+			scale_test()
+		elif index == ids.size()+7:
+			torque_test()
+		elif index == ids.size()+6:
+			keyboard_test()
+		elif index == ids.size()+5:
+			repair_test()
+		elif index == ids.size()+4:
+			shift_test()
+		elif index == ids.size()+3:
+			materials.inspect()
+		elif index == ids.size() + 1:
 			locate(0)
 			if mechanism.position == 0 and not service_active():
 				document_notice.text = "Carrier centered"
@@ -460,6 +508,8 @@ func advance_service_prompt():
 	refresh_service_prompt()
 
 func menu_has_input() -> bool:
+	if is_instance_valid(release_dialog) and release_dialog.visible: return true
+	if materials.visible: return true
 	if service_prompt.visible:
 		return true
 	for popup in desk_popups:
@@ -1310,7 +1360,7 @@ func _process(delta: float):
 		view.pointer.update(delta)
 	elif not view.pointer.holding_service() or media_dialog.visible or document_dialog.visible or replace_sheet_dialog.visible or quit_dialog.visible:
 		view.pointer.cancel()
-	if not paper_grab.id.is_empty() and not paper_grab.flexing_sheet() and mechanism.has_pending_motion():
+	if paper_grab.id not in ["", "half_backspace"] and not paper_grab.flexing_sheet() and mechanism.has_pending_motion():
 		view.pointer.cancel()
 	if not replay:
 		view.paper_flex.tick(delta)
@@ -1336,6 +1386,8 @@ func refresh_display():
 	var at := replay_phase if replay else mechanism.phase
 	var pose := mechanism.pose(cycle, at)
 	var can_preview_offset: bool = replay and view.camera_mode == view.DETENT_VIEW and not cycle.get("face", {}).is_empty()
+	impressions_panel.visible = not can_preview_offset
+	summary.visible = not can_preview_offset
 	rotate_offset_preview.visible = can_preview_offset
 	slow_takeup_preview.visible = can_preview_offset
 	copy_selector_trace.visible = can_preview_offset
@@ -1346,10 +1398,21 @@ func refresh_display():
 	rotate_offset_amount.visible = fixed_preview
 	var preview_offset := rotate_offset_amount.value if fixed_preview else 0.0
 	var preview_takeup := can_preview_offset and slow_takeup_preview.button_pressed
-	if fixed_preview:
-		pose.rotate += preview_offset
-	elif preview_takeup:
-		pose.rotate = slow_takeup_angle(cycle, at)
+	spring_setting.visible = preview_takeup
+	spring_plot.visible = preview_takeup
+	if preview_takeup: spring_plot.queue_redraw()
+	if fixed_preview or preview_takeup:
+		var setting := spring_setting.selected if preview_takeup else -1
+		var result := mechanism.capture_result(cycle,setting,preview_offset)
+		var free: float = pose.rotate+preview_offset
+		if preview_takeup:
+			pose.spring = mechanism.captured_spring(cycle,at,setting,result)
+			free = pose.spring.head
+		var contact := Cycle.Capture.pose(result,free,pose.rotate_detent)
+		pose.capture = result
+		pose.rotate = contact.angle
+		pose.rotate_detent = contact.travel
+		pose.detent = minf(pose.tilt_detent,contact.travel)
 	var caps := {} if replay else digital_keys.duplicate()
 	if not replay:
 		for stroke in key_depths.values():
@@ -1558,14 +1621,18 @@ func refresh_selector(pose: Dictionary, cycle: Dictionary, phase: float, preview
 			selector_readout.text += "\nTilt %.2f / %d · Rotate %+.2f / %+d relative to case" % [
 				float(selector.get("tilt_output", 0.0)), int(face.tilt),
 				float(selector.get("rotate_output", 0.0)), int(face.rotate)]
-			if fractional:
-				selector_readout.text += "\nFixed offset %+.2f teeth · Detent capture unresolved" % preview_offset
-			elif not is_zero_approx(preview_offset):
-				selector_readout.text += "\nPreview at contact: %s · Element %+d tooth" % [
-					offset_contact_face(face, int(cycle.shift), roundi(preview_offset)), roundi(preview_offset)]
-			elif preview_takeup:
-				selector_readout.text += "\nIllustrative head position %+.2f teeth relative to case · Detent capture unresolved" % [
-					float(pose.rotate) - 11.0 * int(cycle.shift)]
+			if pose.has("capture"):
+				var capture: Dictionary = pose.capture
+				if preview_takeup:
+					selector_readout.text += "\nStart %+.2f · Slack %.2f teeth · Tension %.2f×" % [
+						pose.spring.initial,pose.spring.slack,pose.spring.tension]
+				else:
+					selector_readout.text += "\nFixed offset %+.2f teeth" % preview_offset
+				if capture.seated:
+					selector_readout.text += "\nPreview at contact: %s · %s (%+d)" % [
+						offset_contact_face(face,int(cycle.shift),capture.delta),capture.outcome,capture.delta]
+				else:
+					selector_readout.text += "\nBlocked at %.0f%% · print uncertain" % (100.*capture.limit)
 		return
 	if view.camera_mode == view.BACKSPACE_VIEW:
 		var pitch := int(pose.get("pitch", mechanism.pitch))
@@ -1609,6 +1676,498 @@ func refresh_selector(pose: Dictionary, cycle: Dictionary, phase: float, preview
 		text += "\nBlue tape: tilt   Gold tape: rotate"
 	selector_readout.text = text
 
+# Independent bench. Drive the actual shift and selector cycles on a fresh
+# mechanism, never the user's live page. Pause starts after the shift cam ends.
+func release_sample(ms: int) -> Dictionary:
+	var bench := Cycle.new()
+	bench.set_power(true)
+	bench.tick(1.)
+	bench.set_shift(true)
+	bench.tick(.2)
+	bench.strike("t")
+	bench.tick(.1)
+	var upper := bench.last
+	bench.set_shift(false)
+	bench.tick(float(bench.specification.shift_seconds)+ms*.001)
+	bench.strike("t")
+	bench.tick(.1)
+	bench.last.upper_sample = upper
+	return bench.last
+
+const IndexDial = preload("res://machines/serena/SerenaIndex.gd")
+
+# Independent copies of the same Shift release trial, never live impressions.
+func repair_report(sample: Dictionary, clear_rub: bool, restore_pull: bool, home: bool) -> Dictionary:
+	var setting := 0 if restore_pull else 1
+	var drag := 0. if clear_rub else .49
+	var bias := 0. if home else -4.
+	var upper := mechanism.capture_result(sample.upper_sample,setting,bias)
+	var first := offset_contact_face(sample.upper_sample.face,1,upper.delta) if upper.seated else "?"
+	var report := {"marks":[], "correct":0, "blocked":0, "returned":0}
+	for ms in 151:
+		var hit := mechanism.rub_return(ms,drag,setting,bias,30.)
+		var glyph := offset_contact_face(sample.face,0,hit.delta) if hit.seated else "?"
+		if not hit.seated: report.blocked += 1
+		if first=="T" and glyph=="t": report.correct += 1
+		if is_zero_approx(hit.after): report.returned += 1
+		if ms in [53,69,96]: report.marks.append(first+" "+glyph)
+		if ms==53:
+			report.angles = PackedFloat64Array([11.+bias,hit.end_angle,hit.after])
+	return report
+
+const KEYBOARD_CASES := [
+	["Original fault",.5,.49,-4], ["Index fixed",.5,.49,0],
+	["Weak pull",.5,0.,0], ["Rub only",1.,.49,0], ["Fully repaired",1.,0.,0],
+	["Uniform friction",1.,0.,0,.50], ["Stress · 25% pull",.25,0.,0], ["Stress · 98% rub",1.,.98,0]]
+
+func keyboard_report(config: Array, following: bool, dt := .00005) -> Dictionary:
+	var traces := {}
+	var result := {"correct":0,"blocked":0,"wrong":0,"faces":[],"times":[]}
+	for pair in mechanism.specification["keys"].values():
+		for upper in 2:
+			var face: Dictionary = pair[upper]
+			var steps := int(face.rotate)
+			var target := 11*upper+steps
+			if not traces.has(target):
+				traces[target] = mechanism.keyboard_probe(steps,upper,config[1],config[2],following,dt,config[4] if config.size()>4 else 0.)
+			var trace: Dictionary = traces[target]
+			var hit := Cycle.Capture.decide(trace.head+config[3],target)
+			var printed := offset_contact_face(face,upper,hit.delta) if hit.seated else "×"
+			if not hit.seated: result.blocked += 1
+			elif hit.delta==0: result.correct += 1
+			else: result.wrong += 1
+			result.faces.append(str(face.glyph)+" → "+printed)
+	for target in [-5,6]:
+		result.times.append(traces[target].arrival)
+	return result
+
+const ScaleBench = preload("res://machines/serena/SerenaScale.gd")
+
+func scale_test():
+	if is_instance_valid(release_dialog) and release_dialog.visible: return
+	var dialog := AcceptDialog.new()
+	release_dialog = dialog
+	add_child(dialog)
+	dialog.title = "Serena   ·   IBM rotate spring scale"
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	var box := VBoxContainer.new()
+	dialog.add_child(box)
+	box.add_theme_constant_override("separation",6)
+	var m: Dictionary = mechanism.specification["keys"]["m"][0]
+	label(box,"Half-cycle lowercase m   ·   Tilt %d   ·   Rotate %d   ·   Typehead removed" % [m.tilt,m.rotate],16)
+	label(box,"Just before the arm reaches the lowercase stop. Diagram proportions estimated.",13)
+	var sketch := ScaleBench.new()
+	box.add_child(sketch)
+	label(box,"IBM target   1.875–2.000 lbf   ·   8.34–8.90 N   ·   approximately 850–900 gf",14)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var inputs := []
+	for title in ["Pull %","Drag %","Angle °"]:
+		label(row,title,14)
+		var field := SpinBox.new()
+		field.min_value = -10 if title=="Angle °" else 0
+		field.max_value = 10 if title=="Angle °" else 150
+		field.value = 100 if title=="Pull %" else 0
+		field.custom_minimum_size.x = 96
+		row.add_child(field)
+		inputs.append(field)
+	var presets := HBoxContainer.new()
+	box.add_child(presets)
+	var predicted := label(box,"",15)
+	predicted.modulate = Color("#ffce83")
+	var tension := label(box,"",14)
+	var measure := HBoxContainer.new()
+	box.add_child(measure)
+	label(measure,"Your reading",15)
+	var entry := LineEdit.new()
+	entry.placeholder_text = "Optional"
+	entry.custom_minimum_size.x = 130
+	entry.max_length = 12
+	measure.add_child(entry)
+	var units := OptionButton.new()
+	for unit in ["lbf","N","gf"]: units.add_item(unit)
+	measure.add_child(units)
+	var comparison := label(box,"",14)
+	var inferred := label(box,"",14)
+	label(box,"100% pull uses IBM’s midpoint as a reference. Drag reduces return force.",13)
+	label(box,"Band uses lbf limits. One reading cannot separate spring pull from drag.",13)
+	var update := func():
+		sketch.angle = inputs[2].value
+		var model := ScaleBench.predict(inputs[0].value*.01,inputs[1].value*.01,sketch.angle)
+		sketch.reading = model.force if model.valid else -1.
+		sketch.queue_redraw()
+		predicted.text = "Model   "+ScaleBench.format_force(model.force) if model.valid else "Model stalled · no free approach to stop"
+		tension.text = "Scale / tape   %.3f   ·   Per run   %.3f N" % [ScaleBench.ratio(sketch.angle),model.tension] if model.valid else "Static resistance prevents a valid reading."
+		var raw := entry.text.strip_edges()
+		inferred.text = ""
+		if raw.is_empty():
+			comparison.text = "Enter a scale reading to compare with the model."
+			return
+		if not raw.is_valid_float() or not is_finite(raw.to_float()) or raw.to_float()<=0. or raw.to_float()*ScaleBench.UNITS[units.selected]>1000.:
+			comparison.text = "Enter a positive force up to 1000 N."
+			return
+		var n: float = raw.to_float()*ScaleBench.UNITS[units.selected]
+		var per_run := n/ScaleBench.ratio(sketch.angle)
+		var aligned := per_run*ScaleBench.ratio(0.)
+		comparison.text = "Horizontal equivalent %.4f lbf · %s IBM band" % [aligned/ScaleBench.LBF,ScaleBench.band(aligned)]
+		inferred.text = "Per run %.3f N   ·   Net pull %.1f%%" % [per_run,100.*aligned/ScaleBench.REFERENCE]
+		if model.valid: inferred.text += "   ·   Measured − model %+.3f N" % (n-model.force)
+	for field in inputs: field.value_changed.connect(func(_v): update.call())
+	for preset in [["Reference",100,0],["Weak pull",50,0],["Uniform drag",100,50]]:
+		button(presets,preset[0],func():
+			inputs[0].value = preset[1]
+			inputs[1].value = preset[2]
+			inputs[2].value = 0.
+			update.call())
+	entry.text_changed.connect(func(_s): update.call())
+	units.item_selected.connect(func(_i): update.call())
+	update.call()
+	dialog.popup_centered()
+
+func torque_test():
+	if is_instance_valid(release_dialog) and release_dialog.visible: return
+	var dialog := AcceptDialog.new()
+	release_dialog = dialog
+	add_child(dialog)
+	dialog.title = "Serena   ·   Spring vs uniform friction"
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	var box := VBoxContainer.new()
+	dialog.add_child(box)
+	box.add_theme_constant_override("separation",8)
+	label(box,"Equal return torque, different effort on the outward stroke",17)
+	label(box,"Compare reduced pull with the same loss from sliding friction.",14)
+	var caption := label(box,"",15)
+	var loss := HSlider.new()
+	loss.max_value = 95
+	loss.value = 50
+	box.add_child(loss)
+	var summary := label(box,"",15)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation",24)
+	box.add_child(grid)
+	for title in ["Virtual pulley test","Weak spring","Uniform drag","Healthy"]:
+		label(grid,title,15).modulate = Color("#a9d8ea")
+	for title in ["Correct faces / 88","After w or W / 88","Pull out · 5 teeth/s","Return · 5 teeth/s",
+			"Pull out · 15 teeth/s","Return · 15 teeth/s","Inferred spring","Inferred dry friction","w · outward midpoint"]:
+		label(grid,title,15)
+		for i in 3: label(grid,"",15)
+	label(box,"Torque as % of nominal spring torque. The w row uses peak tape speed.",14)
+	label(box,"The midpoint gives spring pull. Two speeds separate sliding friction",14)
+	label(box,"from viscous drag. Assumes symmetric losses and steady motion.",14)
+	label(box,"Virtual test only. IBM’s scale check uses a different setup.",14)
+	var update := func():
+		var f := loss.value*.01
+		caption.text = "Loss of return drive   ·   %d%%" % int(loss.value)
+		var baseline := []
+		var same := true
+		var col := 0
+		for config in [["Weak",1.-f,0.,0,0.],["Drag",1.,0.,0,f],["Healthy",1.,0.,0,0.]]:
+			col += 1
+			for j in 2:
+				var report := keyboard_report(config,j==1)
+				grid.get_child(4*(j+1)+col).text = str(report.correct)
+				if col==1: baseline.append(report)
+				if col==2 and (report.faces!=baseline[j].faces or report.times!=baseline[j].times): same = false
+			var a := mechanism.torque_pair(config[1],config[4],5.)
+			var b := mechanism.torque_pair(config[1],config[4],15.)
+			var estimate := Cycle.infer_torque(a,b)
+			var steps := int(mechanism.specification["keys"]["w"][0].rotate)
+			var values := [a.outward,a.returning,b.outward,b.returning,estimate.pull,estimate.friction,
+				mechanism.outward_midpoint(steps,config[1],config[4])]
+			for j in values.size():
+				grid.get_child(4*(j+3)+col).text = "%.1f%%" % maxf(0.,values[j]*100.)
+		summary.text = "Weak and drag cases match on all faces and x/X times" if same else "Keyboard results differ"
+		summary.modulate = Color("#9ce1c1") if same else Color("#ffcd84")
+	loss.value_changed.connect(func(_v): update.call())
+	update.call()
+	dialog.popup_centered()
+
+func keyboard_test():
+	if is_instance_valid(release_dialog) and release_dialog.visible: return
+	var dialog := AcceptDialog.new()
+	release_dialog = dialog
+	add_child(dialog)
+	dialog.title = "Serena   ·   Keyboard repair check"
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	var box := VBoxContainer.new()
+	dialog.add_child(box)
+	box.add_theme_constant_override("separation",7)
+	label(box,"44 keys in both cases   ·   Independent strikes",18)
+	var follow := CheckBox.new()
+	follow.text = "Start each strike immediately after w or W in the same case"
+	box.add_child(follow)
+	var grid := GridContainer.new()
+	grid.columns = 6
+	grid.add_theme_constant_override("h_separation",18)
+	box.add_child(grid)
+	for title in ["Condition","Right","Wrong","Blocked","x ms","X ms"]:
+		label(grid,title,15).modulate = Color("#a9d8ea")
+	var picker := OptionButton.new()
+	for config in KEYBOARD_CASES:
+		picker.add_item(config[0])
+		label(grid,config[0],15)
+		for i in 5: label(grid,"",15)
+	var end := Cycle.Capture.entry_time(mechanism.specification.timing)*float(mechanism.specification.cycle_seconds)*1000.
+	label(box,"x / X   ·   Five-tooth travel into capture range before %.1f ms" % end,14)
+	label(box,"Times exclude indexing error. A dash means late arrival.",14)
+	box.add_child(picker)
+	var detail := label(box,"",14)
+	var list := ItemList.new()
+	list.max_columns = 6
+	list.fixed_column_width = 82
+	list.custom_minimum_size = Vector2(540,155)
+	box.add_child(list)
+	label(box,"Requested → captured   ·   × blocked   ·   Model estimates only",14)
+	var reports := []
+	var show_faces := func():
+		var config: Array = KEYBOARD_CASES[picker.selected]
+		detail.text = "Pull %.0f%%   ·   Rub %.0f%%   ·   Index %+d teeth" % [config[1]*100.,config[2]*100.,config[3]]
+		if config.size()>4: detail.text = "Pull 100%   ·   Uniform drag 50%   ·   Index +0 teeth"
+		list.clear()
+		for text in reports[picker.selected].faces: list.add_item(text)
+	var update := func():
+		reports.clear()
+		for config in KEYBOARD_CASES:
+			var report := keyboard_report(config,follow.button_pressed)
+			reports.append(report)
+			var offset := reports.size()*6
+			for i in 3: grid.get_child(offset+i+1).text = str([report.correct,report.wrong,report.blocked][i])
+			for i in 2:
+				var ms: float = report.times[i]
+				grid.get_child(offset+i+4).text = "—" if is_inf(ms) else "%.2f" % ms
+		show_faces.call()
+	picker.item_selected.connect(func(_i): show_faces.call())
+	follow.toggled.connect(func(_on): update.call())
+	update.call()
+	dialog.popup_centered()
+
+func repair_test():
+	if is_instance_valid(release_dialog) and release_dialog.visible: return
+	var dialog := AcceptDialog.new()
+	release_dialog = dialog
+	add_child(dialog)
+	dialog.title = "Serena   ·   Simulated rotate repair"
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	var box := VBoxContainer.new()
+	dialog.add_child(box)
+	box.add_theme_constant_override("separation",6)
+	label(box,"Print T, release Shift, pause, then print t",18)
+	label(box,"Starting fault   ·   49% rub torque   /   50% spring pull   /   −4 teeth",14)
+	var fixes := []
+	for caption in ["Clear pulley rub","Restore nominal spring pull","Correct indexing"]:
+		var toggle := CheckBox.new()
+		toggle.text = caption
+		box.add_child(toggle)
+		fixes.append(toggle)
+	var actions := HBoxContainer.new()
+	box.add_child(actions)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation",22)
+	box.add_child(grid)
+	for caption in ["Pause","53 ms","69 ms","96 ms","Correct pairs"]:
+		label(grid,caption,15).modulate = Color("#a9d8ea")
+	var sample := release_sample(53)
+	var before := repair_report(sample,false,false,false)
+	for title in ["Before","Current"]:
+		label(grid,title,16)
+		for i in 3: label(grid,before.marks[i],16)
+		label(grid,"%d / 151" % before.correct,16)
+	var detail := label(box,"",14)
+	label(box,"53 ms trial   ·   Check the triangle 30 ms after the cycle",15)
+	var dial := IndexDial.new()
+	box.add_child(dial)
+	var status := label(box,"",15)
+	label(box,"151 independent pauses from 0 to 150 ms. ? means blocked.",14)
+	label(box,"Model assumptions only. Live paper and machine settings stay unchanged.",13)
+	var update := func():
+		var report := repair_report(sample,fixes[0].button_pressed,fixes[1].button_pressed,fixes[2].button_pressed)
+		for i in 3: grid.get_child(11+i).text = report.marks[i]
+		grid.get_child(14).text = "%d / 151" % report.correct
+		detail.text = "%d blocked   ·   %d / 151 back at 12 o’clock within 30 ms" % [report.blocked,report.returned]
+		dial.readings = report.angles
+		dial.queue_redraw()
+		var passed: bool = report.correct==151 and report.returned==151
+		status.modulate = Color("#9ce1c1") if passed else Color("#ffcd84")
+		if not passed:
+			status.text = "Check failed · inspect the selected repairs"
+		elif not fixes[0].button_pressed:
+			status.text = "Print check passed · rub still present"
+		elif not fixes[1].button_pressed:
+			status.text = "Print check passed · spring pull still reduced"
+		else:
+			status.text = "All repairs applied · print and return checks passed"
+	for toggle in fixes: toggle.toggled.connect(func(_on): update.call())
+	for apply_all in [true,false]:
+		button(actions,"Apply all repairs" if apply_all else "Reset fault",func():
+			for toggle in fixes: toggle.set_pressed_no_signal(apply_all)
+			update.call())
+	update.call()
+	dialog.popup_centered()
+
+func shift_test():
+	if is_instance_valid(release_dialog) and release_dialog.visible: return
+	var dialog := AcceptDialog.new()
+	release_dialog = dialog
+	add_child(dialog)
+	dialog.title = "Serena   ·   Shift release and resting angle"
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	var box := VBoxContainer.new()
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scroll)
+	scroll.add_child(box)
+	box.add_theme_constant_override("separation",2)
+	label(box,"Uppercase T  →  release Shift  →  pause  →  lowercase t",17)
+	var pause := HSlider.new()
+	pause.max_value = 2200
+	pause.step = 1
+	pause.value = 40
+	var time := label(box,"",15)
+	box.add_child(pause)
+	var bias := HSlider.new()
+	bias.min_value = -5
+	bias.max_value = 5
+	bias.step = 1
+	var bias_text := label(box,"",15)
+	box.add_child(bias)
+	var grid := GridContainer.new()
+	grid.columns = 6
+	grid.add_theme_constant_override("v_separation",1)
+	grid.add_theme_constant_override("h_separation",22)
+	box.add_child(grid)
+	for title in ["Preload","T prints","t entry","t prints","Capture","After wait"]:
+		label(grid,title,15).modulate = Color("#a9d8ea")
+	var settings := [0,1,2,4,5,3]
+	for i in settings:
+		label(grid,"%d%%" % roundi(Cycle.Selector.PRELOAD[i]*100.),16)
+		for j in 5: label(grid,"",16)
+	var wait := HSlider.new()
+	wait.max_value = 2500
+	wait.value = 2000
+	var delay := label(box,"",15)
+	box.add_child(wait)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	label(row,"Index triangle at",15)
+	var choice := OptionButton.new()
+	for setting in settings:
+		choice.add_item("%d%%" % roundi(Cycle.Selector.PRELOAD[setting]*100.),setting)
+	choice.select(settings.find(5))
+	row.add_child(choice)
+	var dial := IndexDial.new()
+	box.add_child(dial)
+	var settle_label := label(box,"",14)
+	var bind := OptionButton.new()
+	for mode in ["Constant return","Timed hold · comparison","Pulley rub · hypothesis"]:
+		bind.add_item(mode)
+	box.add_child(bind)
+	var hold := HSlider.new()
+	hold.max_value = 250
+	hold.value = 100
+	hold.step = .05
+	var bind_time := label(box,"",14)
+	box.add_child(hold)
+	var samples := {}
+	var simulate := func(setting: int) -> Dictionary:
+		if bind.selected==2:
+			return mechanism.rub_return(pause.value,hold.value*.002,setting,bias.value,wait.value)
+		return mechanism.delayed_return(pause.value,hold.value,setting,bias.value,wait.value)
+	var after := func():
+		var trial: Dictionary = samples.trial
+		delay.text = "Wait after lowercase cycle ends   ·   %d ms" % int(wait.value)
+		for i in settings.size():
+			var angle := mechanism.index_after(trial,settings[i],bias.value,wait.value*.001)
+			if bind.selected!=0:
+				angle = simulate.call(settings[i]).after
+			grid.get_child(5+6*(i+1)).text = IndexDial.clock_text(angle)
+		var setting := choice.get_selected_id()
+		dial.readings = PackedFloat64Array([
+			mechanism.index_after(trial.upper_sample,setting,bias.value,0.),
+			mechanism.index_after(trial,setting,bias.value,0.),
+			mechanism.index_after(trial,setting,bias.value,wait.value*.001)])
+		var rate: float = Cycle.Selector.PRELOAD[setting]*Cycle.Selector.RATE
+		var slack: float = maxf(0.,dial.readings[1]-bias.value)
+		var eta := "No spring return" if rate==0. else "Settles in %d ms" % roundi(1000.*slack*float(mechanism.specification.cycle_seconds)/rate)
+		if bind.selected!=0:
+			var snap: Dictionary = simulate.call(setting)
+			dial.readings[1] = snap.end_angle
+			dial.readings[2] = snap.after
+			eta = "No spring return" if is_inf(snap.eta) else "Home in %d ms" % roundi(1000.*snap.eta)
+		settle_label.text = "%s after t   ·   Gold tick = 2 o’clock" % eta
+		dial.queue_redraw()
+	wait.value_changed.connect(func(_value): after.call())
+	choice.item_selected.connect(func(_index): after.call())
+	var update := func(ms):
+		var trial := release_sample(int(ms))
+		samples.trial = trial
+		hold.editable = bind.selected!=0
+		bind_time.text = ("Held until %.2f ms after Shift returns · 10 ms response" % hold.value
+			if bind.selected!=0 else "Off · standard constant-speed return")
+		if bind.selected==2:
+			bind_time.text = "Rub arc 0.8 tooth · sliding torque %.2f%% of nominal" % (hold.value*.2)
+		time.text = "Pause after Shift returns   ·   %d ms" % int(ms)
+		bias_text.text = "Fixed indexing error   ·   %+d teeth" % int(bias.value)
+		for j in settings.size():
+			var r := mechanism.capture_result(trial,settings[j],bias.value)
+			if bind.selected!=0:
+				r = simulate.call(settings[j])
+			var upper := mechanism.capture_result(trial.upper_sample,settings[j],bias.value)
+			var index := 6*(j+1)
+			grid.get_child(index+1).text = offset_contact_face(trial.upper_sample.face,1,upper.delta) if upper.seated else "?"
+			grid.get_child(index+2).text = "%+.2f" % r.entry
+			grid.get_child(index+3).text = offset_contact_face(trial.face,0,r.delta) if r.seated else "?"
+			grid.get_child(index+4).text = r.outcome
+			grid.get_child(index+4).modulate = Color("#9ce1c1") if r.outcome=="correct" else Color("#ffcd84")
+		after.call()
+	for ms in [75,620,2000]:
+		button(row,"%d ms" % ms,func():
+			bind.select(0)
+			choice.select(settings.find(5))
+			bias.set_value_no_signal(-4.)
+			wait.set_value_no_signal(2000.)
+			pause.set_value_no_signal(ms)
+			update.call(ms)).tooltip_text = "Combined example at −4 teeth, 1% spring and a 2 s wait"
+	var examples := HBoxContainer.new()
+	box.add_child(examples)
+	label(examples,"Delayed release trials",14)
+	for ms in [80,93,120]:
+		button(examples,"%d ms" % ms,func():
+			bind.select(1)
+			choice.select(settings.find(1))
+			bias.set_value_no_signal(-4.)
+			hold.set_value_no_signal(100.)
+			wait.set_value_no_signal(30.)
+			pause.set_value_no_signal(ms)
+			update.call(ms)).tooltip_text = "100 ms bind, 50% pull, −4 teeth, check 30 ms after t"
+	var rub := HBoxContainer.new()
+	box.add_child(rub)
+	label(rub,"Pulley rub trials",14)
+	for ms in [53,69,96]:
+		button(rub,"%d ms" % ms,func():
+			bind.select(2)
+			choice.select(settings.find(1))
+			bias.set_value_no_signal(-4.)
+			hold.set_value_no_signal(245.)
+			wait.set_value_no_signal(30.)
+			pause.set_value_no_signal(ms)
+			update.call(ms)).tooltip_text = "49% sliding resistance, 50% pull, −4 teeth, check 30 ms after t"
+	hold.value_changed.connect(func(_v): update.call(pause.value))
+	bind.item_selected.connect(func(_v): update.call(pause.value))
+	bias.value_changed.connect(func(_v): update.call(pause.value))
+	pause.value_changed.connect(update)
+	update.call(pause.value)
+	label(box,"Platen at 12. Entry in teeth. ? = blocked. Estimates only.",14)
+	var needed := box.get_combined_minimum_size()
+	scroll.custom_minimum_size = Vector2(needed.x+22.,minf(needed.y,get_window().size.y-110.))
+	dialog.popup_centered()
+
 func offset_contact_face(face: Dictionary, shift: int, offset: int) -> String:
 	var tooth := posmod(int(face.rotate) + 11 * shift + offset, 22)
 	for pair in mechanism.specification.get("keys", {}).values():
@@ -1627,9 +2186,36 @@ func copy_replay_selector_trace() -> void:
 		DisplayServer.clipboard_set(trace)
 		document_notice.text = "Modeled selector trace copied"
 
+func draw_spring():
+	var cycle := mechanism.last
+	if cycle.get("selector_code",{}).is_empty(): return
+	var command := PackedVector2Array()
+	var head := PackedVector2Array()
+	var home := 11.*int(cycle.shift)
+	var capture := mechanism.capture_result(cycle,spring_setting.selected)
+	var low := -1.
+	var high := 1.
+	for i in 101:
+		var t := i*.01
+		var state := mechanism.captured_spring(cycle,t,spring_setting.selected,capture)
+		var lift := Cycle.stroke(t,mechanism.timing("rotate_detent_start"),mechanism.timing("detent_end"),
+			mechanism.timing("rotate_detent_release"),mechanism.timing("rotate_detent_clear"))
+		var angle: float = Cycle.Capture.pose(capture,state.head,lift).angle-home
+		low = minf(low,state.head-home-state.slack)
+		high = maxf(high,angle)
+		command.append(Vector2(spring_plot.size.x*t,state.head-home-state.slack))
+		head.append(Vector2(spring_plot.size.x*t,angle))
+	for points in [command,head]:
+		for i in points.size():
+			points[i].y = 4.+(spring_plot.size.y-8.)*inverse_lerp(high,low,points[i].y)
+	spring_plot.draw_rect(Rect2(Vector2.ZERO,spring_plot.size),Color("#122027"))
+	spring_plot.draw_polyline(command,Color("#eab457"),3.,true)
+	spring_plot.draw_polyline(head,Color("#89e8d2"),1.5,true)
+	var x := replay_phase*spring_plot.size.x
+	spring_plot.draw_line(Vector2(x,0),Vector2(x,spring_plot.size.y),Color.WHITE)
+
 func slow_takeup_angle(cycle: Dictionary, phase: float) -> float:
-	return 11.0 * int(cycle.shift) + Cycle.Selector.slow_takeup(
-		int(cycle.selector_code.rotate), phase, mechanism.specification.timing)
+	return mechanism.spring_preview(cycle,phase,spring_setting.selected).head
 
 func selector_trace(cycle: Dictionary, offset_preview: float, takeup_preview := false) -> String:
 	var face: Dictionary = cycle.get("face", {})
@@ -1640,6 +2226,7 @@ func selector_trace(cycle: Dictionary, offset_preview: float, takeup_preview := 
 		mechanism.timing("contact"): "contact",
 		mechanism.timing("rotate_detent_release"): "rotate_detent_release",
 	}
+	landmarks[Cycle.Capture.entry_time(mechanism.specification.timing)] = "skirt_entry"
 	var phases: Array = landmarks.keys()
 	for step in range(21):
 		var phase := step / 20.0
@@ -1647,30 +2234,37 @@ func selector_trace(cycle: Dictionary, offset_preview: float, takeup_preview := 
 			phases.append(phase)
 	phases.sort()
 	var rows := PackedStringArray([
-		"event,cycle_percent,shaft_degrees,key,case,requested_glyph,contact_preview_glyph,tilt_target,rotate_target_teeth,tilt,rotate_selector_teeth,element_teeth_from_lowercase_home,nominal_tilt_detent_fraction,nominal_rotate_detent_fraction,preview"
+		"event,cycle_percent,shaft_degrees,key,case,requested_glyph,contact_preview_glyph,tilt_target,rotate_target_teeth,tilt,rotate_selector_teeth,element_teeth_from_lowercase_home,nominal_tilt_detent_fraction,nominal_rotate_detent_fraction,preview,spring_preload_fraction,start_error_teeth,slack_teeth,tape_tension_relative,capture,entry_teeth,actual_detent_fraction"
 	])
 	var glyph := csv_field(str(face.glyph))
 	var key := csv_field(str(cycle.key))
 	var case_name := "upper" if int(cycle.shift) else "lower"
-	var contact_glyph := glyph
+	var contact_glyph := ""
 	var preview := "nominal"
 	if not is_equal_approx(offset_preview, roundf(offset_preview)):
-		contact_glyph = ""
 		preview = "fractional_rotate_offset"
 	elif not is_zero_approx(offset_preview):
-		contact_glyph = csv_field(offset_contact_face(face, int(cycle.shift), roundi(offset_preview)))
-		preview = "one_tooth_offset"
+		preview = "one_tooth_offset" if absf(offset_preview)==1. else "multi_tooth_offset"
 	if takeup_preview:
-		contact_glyph = ""
 		preview = "illustrative_slow_takeup"
+	var capture := mechanism.capture_result(cycle,spring_setting.selected if takeup_preview else -1,offset_preview)
+	contact_glyph = csv_field(offset_contact_face(face,int(cycle.shift),capture.delta)) if capture.seated else ""
 	for phase in phases:
 		var pose := mechanism.pose(cycle, phase)
 		var element := slow_takeup_angle(cycle, phase) if takeup_preview else float(pose.rotate) + float(offset_preview)
+		var fields := ",,,,"
+		if takeup_preview:
+			var state := mechanism.captured_spring(cycle,phase,spring_setting.selected,capture)
+			element = state.head
+			fields = ",%.3f,%.5f,%.5f,%.5f" % [state.pull,state.initial,state.slack,state.tension]
+		var actual := Cycle.Capture.pose(capture,element,pose.rotate_detent)
+		element = actual.angle
+		fields += ",%s,%.5f,%.5f" % [capture.outcome,capture.entry,actual.travel]
 		rows.append("%s,%.4f,%.4f,%s,%s,%s,%s,%d,%d,%.5f,%.5f,%.5f,%.5f,%.5f,%s" % [
 			landmarks.get(phase, ""), phase * 100.0, phase * 180.0, key, case_name,
 			glyph, contact_glyph, int(face.tilt), int(face.rotate), float(pose.tilt),
 			float(pose.selector.rotate_output), element,
-			float(pose.tilt_detent), float(pose.rotate_detent), preview])
+			float(pose.tilt_detent), float(pose.rotate_detent), preview]+fields)
 	return "\n".join(rows) + "\n"
 
 func csv_field(value: String) -> String:

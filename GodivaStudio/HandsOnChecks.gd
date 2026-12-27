@@ -19,6 +19,19 @@ static func check_caps(desk,depth:float):
 		desk.check(m.groups[group].transform.is_equal_approx(expected),"same-frame coupled cap: "+label)
 	desk.check(is_equal_approx(m.shift_offset,.066*depth),"same-frame basket travel")
 
+static func check_shift_spring_hooks(desk):
+	var m=desk.machine
+	for side in ["left","right"]:
+		var name="shift_part:Shift works | "+side+" balance spring"
+		var mesh: ArrayMesh=m.parts[name]
+		var hook=Vector3.INF
+		for surface in mesh.get_surface_count():
+			var vertices: PackedVector3Array=mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+			for point in vertices:
+				if point.y<hook.y:hook=point
+		var posed: Vector3=m.groups[name].transform*hook
+		desk.check(posed.distance_to(hook)<.002,"Shift preserves the "+side+" balance spring's fixed hook")
+
 static func check_shift_underside(desk):
 	var m=desk.machine
 	var g=m.key_grabs
@@ -85,9 +98,11 @@ static func run(desk):
 		move(m,origin+travel*.5)
 		m._process(.1)
 		desk.check(g.held==label and absf(m.shared_shift_depth-.5)<.02 and absf(m.shift_offset-.033)<.002,"drag "+label+" moves the coupled keys and basket halfway")
+		check_shift_spring_hooks(desk)
 		move(m,origin+travel)
 		m._process(.1)
 		desk.check(w.data.locked==(label=="Shift lock"),"full travel engages only the lock key")
+		check_shift_spring_hooks(desk)
 		mouse(m,origin+travel,false)
 		m._process(.1)
 		desk.check(is_equal_approx(m.shared_shift_depth,float(w.data.locked)),"release "+label+" follows latch")

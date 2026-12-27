@@ -2,6 +2,7 @@ extends RefCounted
 ## Operator gestures preview the existing rig, then commit through the desk.
 
 const HINGES := {
+	"half_backspace": ["HalfBackspace", 36.0, "half_backspace"],
 	"copy_setting": ["CopyControlLever", -28.0, "copy_setting"],
 	"impression_setting": ["ImpressionLever", 24.0, "impression_setting"],
 	"cover": ["Cover", -69.0, "cover_open"],
@@ -136,6 +137,9 @@ func drag(pixel: Vector2) -> void:
 	if HINGES.has(id):
 		var depth := hinge_depth(offset)
 		match id:
+			"half_backspace":
+				machine.half_backspace = depth
+				preview[id] = depth
 			"copy_setting": preview[id] = depth * 4.0
 			"impression_setting": preview[id] = 1.0 + depth * 4.0
 			_: preview[id] = depth
@@ -235,6 +239,10 @@ func finish(cancelled: bool, pin := false) -> void:
 		return
 	var part := id
 	id = ""
+	if part == "half_backspace":
+		machine.half_backspace = 0.0
+		preview.clear()
+		return
 	var result := preview.duplicate()
 	preview.clear()
 	if cancelled or part.is_empty():

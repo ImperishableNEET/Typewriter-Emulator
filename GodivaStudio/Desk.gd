@@ -466,6 +466,25 @@ func build_settings():
 	toggle_setting(camera_row,"show_floor","Show floor")
 	toggle_setting(camera_row,"camera_collision","Camera collision")
 	btn(camera_row,"Frame machine",func():machine.frame_machine();settings.hide())
+	if not machine.carriage_rig.rails.is_empty():
+		btn(camera_row,"Carriage rails",func():
+			select_camera_view(OVERVIEW)
+			machine.inspect_rails()
+			settings.hide()
+		,"Isolate the running gear. Type or return to move it. F2 restores the operator view.")
+		var evidence=lbl(machine_page,"",14,SOFT)
+		evidence.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		evidence.text="Paillard G6, p. 12  •  Centered guides D, crossed rollers E, 67 mm end reference. Half travel assumes rolling without slip. Rail profiles and roller size are estimates."
+	if machine.groups.has("escape:fixed"):
+		btn(camera_row,"Escapement",func():
+			preload("res://ToothStudy.gd").open(self,machine)
+		,"Step through one letter-space without marking the page.")
+		btn(camera_row,"Service settings",func():
+			preload("res://ServiceBench.gd").open(self,machine)
+		,"Check Godiva’s trip and carriage pull. Applies only to this session.")
+		btn(camera_row,"Escapement faults",func():
+			preload("res://FaultBench.gd").open(self,machine)
+		,"Compare skipped and piled impressions on a separate test sheet.")
 	var underside=settings_flow(machine_page)
 	toggle_setting(underside,"base_cover","Bottom cover")
 	toggle_setting(underside,"inner_pan","Inner mechanism pan")
@@ -766,6 +785,9 @@ func type_char(ch:String,hid:=0,pointer_speed:float=-1.,exact_face:=false):
 	if writer.message!="":notice(writer.message)
 	if writer.message.begins_with("Right margin") or writer.message.begins_with("Bottom") or writer.message.begins_with("Paper edge") or writer.data.jammed:paused=true
 	paper.follow=true;changed()
+	if writer.data.col==starting_column+1 and (not stroke.is_empty() or service_tag=="space"):
+		var profile=drive if stroke.is_empty() else stroke
+		machine.escapement.start_step(float(profile.get("motion_duration",.105))*.46 if pointer_speed<0. else 0.)
 	return not stroke.is_empty() or writer.message.is_empty()
 func play_service(tag:String,drive:Dictionary,columns:int):
 	if tag=="return":sound_carriage_return(columns,-1.,drive)
@@ -803,6 +825,7 @@ func toggle_cut():
 
 func select_camera_view(mode: int):
 	var overview := mode == OVERVIEW
+	if machine.rail_view and overview:machine.frame_machine()
 	if machine.cut != overview:
 		machine.set_cut(overview)
 	camera_selector.select(camera_selector.get_item_index(mode))

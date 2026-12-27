@@ -7,6 +7,24 @@ const PITCH=.025
 var machine
 var spec:Dictionary
 var tracks={}
+var rails={}
+const RAIL_LAYER = 1 << 18
+
+func update_rails(travel:float):
+	# Absolute travel prevents integration drift during tab, reverse or replay.
+	var half_motion := Vector3.RIGHT * (travel * .5)
+	for id in rails:
+		var part:Node3D = machine.groups[id]
+		var data:Array = rails[id]
+		if data.size() == 1:
+			part.position.x = travel * data[0]
+		elif data.is_empty():
+			part.position = half_motion
+		else:
+			var center:Vector3 = machine.vec(data[0])
+			var spin := Basis(machine.vec(data[1]).normalized(), travel / (2. * data[2]))
+			part.transform = Transform3D(spin, half_motion + center - spin * center)
+
 var held=[false,false,false,false]
 var pulse=[0.,0.,0.,0.]
 var pressure=[0.,0.,0.,0.]
@@ -14,6 +32,9 @@ var tape_materials:Array[ShaderMaterial]=[]
 
 func setup(owner):
 	machine=owner
+	rails=owner.writer.meta.get("rail_motion",{})
+	for id in rails:
+		owner.groups[id].get_child(0).layers |= RAIL_LAYER
 	spec=owner.writer.meta.get("carriage_rig",{})
 	if spec.is_empty():return
 	for channel in spec.tracks:
@@ -67,6 +88,7 @@ func sample(track:Array,amount:float)->Transform3D:
 	return track[i].interpolate_with(track[i+1],phase-i)
 
 func update(dt:float):
+	update_rails(machine.travel)
 	if spec.is_empty():return
 	var poses={}
 	for i in CHANNELS.size():

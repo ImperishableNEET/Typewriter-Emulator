@@ -30,6 +30,7 @@ func update(m):
 	var screen_size=Vector2(m.view.size)
 	if screen_size.x<1 or screen_size.y<1:return
 	focus=(Vector3(0,.94,-.39) if m.cut else Vector3(0,.91,-.02))+offset
+	if m.rail_view:focus.x+=m.travel*.5
 	var basis=Basis(Vector3.UP,m.yaw)*Basis(Vector3.RIGHT,-m.tilt)
 	var distance=m.zoom*1.44
 	var eye=focus+basis.z*distance
@@ -37,7 +38,7 @@ func update(m):
 	m.ground.visible=show_floor
 	m.inspection_light.light_energy=.78*smoothstep(0.,.75,-sin(m.tilt)) if not show_floor else 0.
 	cam.size=m.zoom*minf(1.,screen_size.y/screen_size.x)
-	if m.writer.data.camera_collision:
+	if m.writer.data.camera_collision and not m.rail_view:
 		var height=cam.size
 		var width=height*screen_size.x/screen_size.y
 		var extent=Vector3(width,height,.025)

@@ -64,7 +64,7 @@ func test_powered(pitch: int) -> void:
 	check(model.strike("t"), "The armed strike can operate at the track limit")
 	model.tick(1.0)
 	check(model.position == Cycle.MIN_POSITION and model.correction_feed == 1 and not model.correction_armed
-		and model.impressions[-1].get("kind") == "lift", "One correcting strike resets the mode and advances the tape")
+		and model.impressions.is_empty() and not model.last.get("paper_contact", false), "One correcting strike resets the mode and advances the tape")
 
 func trip_key(code: Key):
 	var bail := key_pixel("clutch_trip")

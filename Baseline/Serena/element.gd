@@ -16,6 +16,14 @@ func run():
 	root.add_child(desk)
 	set_current_scene(desk)
 	desk.set_process(false)
+	desk.service_menu.get_popup().id_pressed.emit(desk.Service.SERVICE_ORDER.size()+3)
+	var panel = desk.materials
+	check(panel.visible and desk.menu_has_input(),"Materials blocks live typing")
+	check(panel.areas.size()==86 and panel.areas.values().min()>0.,"All distinct faces have area")
+	var original = panel.reading.text
+	panel.fraction.value = 50
+	check(original!=panel.reading.text,"Pressure responds to contact fraction")
+	panel.hide()
 	var machine = desk.mechanism
 	desk.power_button.button_pressed = true
 	var masks: Dictionary = desk.sheet.glyphs.duplicate()

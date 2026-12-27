@@ -17,7 +17,7 @@ func refresh() -> bool:
 	if roller:
 		var local: Vector3 = machine.sheet.to_local(roller.global_position)
 		new_center = Vector2(local.y,local.z)
-	var new_pressure := 1.-smoothstep(.006,.14,float(d.bail_lift))
+	var new_pressure := 1.-smoothstep(.006,.14,machine.bail_position())
 	var changed := above != new_above or side != new_side or skew != float(d.paper_skew) or rollers != new_rollers or roller_center != new_center or loose != bool(d.paper_loose) or pressure != new_pressure
 	above = new_above
 	side = new_side

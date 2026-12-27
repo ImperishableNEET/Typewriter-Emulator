@@ -152,7 +152,7 @@ func setup(config: Dictionary, atlas: Texture2D, keyboard: Dictionary = {}):
 				"MarginRack", "LeftMarginStop", "RightMarginStop", "TabRack", "TabLever",
 				"ExpressBellcrank", "LineLock", "BellHammer", "PaperBail", "PaperRelease",
 				"BailRollerLeft", "BailRollerRight", "LineSpacingSelector", "VariableKnob",
-				"IndexRatchet", "LineFinder", "FeedRollRelease", "FeedRollFront", "FeedRollRear", "PaperDeflector", "CorrectingCardholder"]:
+				"IndexRatchet", "HalfBackspace", "LineFinder", "FeedRollRelease", "FeedRollFront", "FeedRollRear", "PaperDeflector", "CorrectingCardholder"]:
 			var part := mesh.find_child("Serena" + id, true, false) as Node3D
 			if part:
 				parts[id] = part
@@ -162,6 +162,7 @@ func setup(config: Dictionary, atlas: Texture2D, keyboard: Dictionary = {}):
 			parts[id] = blade
 			rest[id] = blade.transform
 		bind_selector(mesh)
+		if parts.has("TypeElement"): preload("res://machines/serena/SerenaIndex.gd").mark(parts.TypeElement)
 		detent_hardware.setup(self)
 		ribbon_hardware.setup(self)
 		backspace_hardware.setup(self)
@@ -229,7 +230,7 @@ func register_pointer_targets(model: Node3D) -> void:
 		pointer.add_target(pair[0], parts.get(pair[1]))
 	for pair in [["copy_setting", "CopyGrip"],
 			["impression_setting", "ImpressionGrip"], ["cover", "Cover"], ["bail", "PaperBail"], ["paper_release", "PaperRelease"],
-			["pitch", "PitchSelector"], ["spacing", "LineSpacingSelector"], ["line_finder", "LineFinder"],
+			["pitch", "PitchSelector"], ["spacing", "LineSpacingSelector"], ["line_finder", "LineFinder"], ["half_backspace", "HalfBackspace"],
 			["left_roller", "BailRollerLeft"], ["right_roller", "BailRollerRight"],
 			["left_knob", "VariableKnob"], ["right_knob", "RightPlatenKnob"]]:
 		if pair[0] == "bail":
@@ -381,7 +382,7 @@ func bind_selector(mesh: Node3D):
 	for pattern in ["Key *", "Legend *", "Rubber foot*", "Frame bed", "Dual pitch margin scale",
 			"10-pitch graduations", "12-pitch graduations", "SerenaMarginRack", "SerenaTabRack"]:
 		for child in mesh.find_children(pattern, "Node3D", true, false):
-			selector_occluders.append(child)
+			if child.get_parent() != release: selector_occluders.append(child)
 	for pattern in ["Ribbon cassette *", "Cassette spool window*", "Carrier casting"]:
 		for child in mesh.find_children(pattern, "Node3D", true, false):
 			tape_occluders.append(child)
@@ -779,6 +780,7 @@ func set_paper_pose(pose: Dictionary):
 		parts.VariableKnob.position.x = rest.VariableKnob.origin.x + 0.35 * float(hand.get("platen_variable", pose.get("platen_variable", 0.0)))
 	if parts.has("FeedRollRelease"):
 		parts.FeedRollRelease.position.y = rest.FeedRollRelease.origin.y - 0.45 * release
+	rotate_part("HalfBackspace", Vector3.RIGHT, 36.0 * float(hand.get("half_backspace", 0.0)))
 	rotate_part("LineFinder", Vector3.RIGHT, 28.0 * float(hand.get("line_finder", pose.get("platen_detent_release", 0.0))))
 	rotate_part("LineSpacingSelector", Vector3.RIGHT, -54.0 * float(hand.get("spacing", float(pose.get("line_spacing", 1.0)) - 1.0)))
 	rotate_part("PaperBail", Vector3.RIGHT, 55.0 * bail)

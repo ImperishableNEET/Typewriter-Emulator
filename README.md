@@ -4,6 +4,16 @@ I photographed what my Olympia SM9 De Luxe, Hilda, typed and recorded how her ke
 
 [Download the Windows release](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/latest) · [MIT code license](LICENSE) · [Model and audio licenses](ASSETS.md)
 
+## 0.5.0 preview
+
+Try the same line on all three machines, then open the service controls to see how each one advances or corrects the page.
+
+- [Godiva](docs/Godiva-service.md) shows how the universal bar trips the escapement and how a stroke can skip a space or pile letters together.
+- [Hilda](docs/Hilda-service.md) connects a hand return to the drawband and mainspring. Inspect the loose dog and watch the carriage settle.
+- [Serena](docs/Serena-service.md) lets you compare pulley drag and spring tension, reproduce misprints and try a simulated repair.
+
+The service experiments use estimated loads and material properties. They cannot establish a repair diagnosis for a particular machine. See the [candidate checks](docs/0.5-checks.md) for coverage and limitations.
+
 ## Screenshots
 
 ![Serena, the blue IBM Correcting Selectric II, with her cover open beside the impressions panel](docs/screenshots/serena.png)

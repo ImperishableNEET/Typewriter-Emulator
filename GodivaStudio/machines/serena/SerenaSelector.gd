@@ -8,20 +8,36 @@ const ROTATE_LATCHES := [[], ["r1"], ["r2"], ["r1", "r2"], ["r2", "r2a"], ["r1",
 const POSITIVE_LATCHES := ["t1", "t2", "r2a", "r1", "r2"]
 const NEGATIVE_FIVE := "neg5"
 
-## Illustrative take-up limit in teeth per normalized cycle. No measured spring response.
-const SLOW_TAKEUP_RATE := 9.0
-const TAKEUP_SAMPLES := 48
+# IBM service pp. 52, 62. The spring winds in negative rotation.
+# Equivalent preload fractions, not calibrated pulley forces. With viscous
+# drag and negligible inertia the unloaded winding rate scales with preload.
+const PRELOAD := [1., .5, .25, 0., .05, .01]
+const RATE := 36.0 # teeth per nominal print cycle at reference preload
 
-static func slow_takeup(rotate_steps: int, phase: float, timing: Dictionary) -> float:
-	var head := 0.0
-	var previous := 0.0
-	# Recompute on a fixed grid so scrubbing gives the same answer in either direction.
-	for sample in range(1, ceili(phase * TAKEUP_SAMPLES) + 1):
-		var at := minf(phase, float(sample) / TAKEUP_SAMPLES)
-		var command := rotate_steps * positive_bail_at(at, timing)
-		head = maxf(command, head - SLOW_TAKEUP_RATE * (at - previous))
-		previous = at
-	return head
+# For a command c(t), the tape can pull the head positive but cannot push.
+# h(t) = max over earlier s of c(s) - rate*(t-s), including initial head.
+# Smoothstep payout has one local maximum of c(s)+rate*s before peak speed.
+static func spring_state(steps: int, phase: float, timing: Dictionary, initial: float, setting: int) -> Dictionary:
+	var t := clampf(phase,0.,1.)
+	var pull: float = PRELOAD[setting]
+	var rate := RATE*pull
+	var target := steps*positive_bail_at(t,timing)
+	var head := maxf(target,initial-rate*t)
+	var start: float = timing.restore if steps>0 else timing.select_start
+	var length: float = 1.-start if steps>0 else timing.select_end-start
+	var amplitude := absf(steps)
+	if amplitude>0. and rate*length<1.5*amplitude:
+		var peak := start+length*.5*(1.-sqrt(1.-rate*length/(1.5*amplitude)))
+		if t>peak:
+			head = maxf(head,steps*positive_bail_at(peak,timing)-rate*(t-peak))
+	var speed := 0.
+	for interval in [[timing.select_start,timing.select_end,steps],[timing.restore,1.,-steps]]:
+		var span: float = interval[1]-interval[0]
+		var u := clampf((t-interval[0])/span,0.,1.)
+		speed += interval[2]*6.*u*(1.-u)/span
+	var slack := maxf(0.,head-target)
+	return {"head":head,"slack":slack,"pull":pull,
+		"tension":0. if slack>.000001 else maxf(0.,pull+speed/RATE)}
 
 static func encode(tilt: int, rotate: int) -> Dictionary:
 	var positive_steps := rotate

@@ -101,6 +101,8 @@ func _ready():
 		speed.add_item(caption)
 	speed.item_selected.connect(func(index: int): machine.inspection_rate = [1.0, 0.25, 0.0625][index])
 	inspection.add_child(speed)
+	var replay := button(inspection, "Replay stroke", func(): machine.replay_last())
+	replay.tooltip_text = "Repeat the last printing motion on this sheet without adding ink or advancing the ribbon."
 	var pause := CheckButton.new()
 	pause.text = "Pause action"
 	pause.focus_mode = Control.FOCUS_NONE
@@ -158,7 +160,13 @@ func _ready():
 		cover.text = "Close cover" if open else "Open cover")
 	machine.printing_key_pressed.connect(press_cap)
 	machine.carriage_control_requested.connect(operate_carriage)
+	support.select(machine.support_setting)
+	machine.carriage_controls_changed.connect(func(): support.select(machine.support_setting))
 	machine.carriage_controls_changed.connect(carriage_controls_changed)
+	machine.return_grabbed.connect(allow_hand_return)
+	machine.return_pulled.connect(refresh)
+	machine.return_travel_started.connect(func(columns: float):
+		sound_service("return_short" if columns < 12 else "return", Time.get_ticks_msec()))
 	strike_audio = preload("res://machines/hilda/HildaAudio.gd").new()
 	add_child(strike_audio)
 	strike_audio.setup(machine)
@@ -230,7 +238,7 @@ func _ready():
 	controls.focus_mode = Control.FOCUS_NONE
 	footer.add_child(controls)
 	var operations := controls.get_popup()
-	for operation in ["Engage Shift Lock", "Set left margin here", "Set right margin here", "Reset machine · keep sheet", "Touch, ink and sound…", "One-roller postcard"]:
+	for operation in ["Engage Shift Lock", "Set left margin here", "Set right margin here", "Reset machine · keep sheet", "Touch, ink and sound…", "One-roller postcard", "Escapement study…"]:
 		operations.add_item(operation)
 	operations.id_pressed.connect(operate_machine_menu)
 	operations.about_to_popup.connect(func():
@@ -266,6 +274,13 @@ func heading(parent:Control, caption:String, points:int) -> Label:
 
 func operate_machine_menu(index: int):
 	match index:
+		6:
+			demo_timer.paused = true
+			release_inputs()
+			var study := preload("res://machines/hilda/HildaStudy.gd").new()
+			add_child(study)
+			study.tree_exiting.connect(func(): demo_timer.paused = false)
+			study.setup(machine_profile)
 		0: set_shift_lock(not writer.data.locked)
 		1, 2: machine.set_margin_stop("left" if index == 1 else "right", writer.data.col)
 		3: reset_mechanism()
@@ -597,7 +612,7 @@ func type_demo_character():
 		demo_timer.start(clampf(writer.paste_interval(glyph,queued_text[demo_index],5.5),0.11,0.4))
 
 func type_character(character:String, duplicate_face_shift:=false, exact_face:=false, pointer_strength := -1.0):
-	if viewed_page >= 0 or not writer.data.sheet_loaded or machine.registration_pulled or machine.hand_paper.remaining_feed() > 0: return
+	if viewed_page >= 0 or not writer.data.sheet_loaded or machine.registration_pulled or machine.return_pull.active or machine.hand_paper.remaining_feed() > 0: return
 	if character in [" ", "\b", "\t", "\n"]: release_correcting_space()
 	if writer.data.locked and not exact_face and writer.mappings.has(character):
 		var faces:Array = writer.pair_for(writer.mappings[character][0])
@@ -660,7 +675,15 @@ func carriage_controls_changed():
 	refresh()
 	save_timer.start()
 
+func allow_hand_return():
+	if viewed_page >= 0 or not writer.data.sheet_loaded or writer.data.center_locked or writer.carriage_held() or machine.registration_pulled or machine.hand_paper.remaining_feed() > 0: return
+	stop_demo()
+	release_correcting_space()
+	writer.message = ""
+	machine.return_pull.permitted = true
+
 func operate_carriage(control:String,value:float):
+	if machine.return_pull.active: return
 	if control == "correcting_space":
 		set_correcting_space("pointer", value > 0.0)
 		return

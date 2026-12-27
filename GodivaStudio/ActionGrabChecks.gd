@@ -65,6 +65,8 @@ static func stroke(desk,label:String,complete:bool):
 	desk.check(w.data.events.size()==count and w.data.col==column,label+" approaches without printing or completing a letter-space")
 	if complete:
 		pull(m,1.)
+		desk.check(absf(m.travel-carriage_rest+.004)<.0001,label+" holds the 0.4 mm advance at full depth")
+		desk.check(m.groups["escape:fixed"].rotation.z>.21 and m.groups[m.escapement.loose_id].rotation.z<-.20,label+" transfers the tooth to the fixed dog")
 		desk.check(w.data.events.size()==count+1 and w.data.events.back().key=="L" and w.data.events.back().glyph=="l" and w.data.events.back().col==column,label+" prints the lowercase L face in the starting column")
 		pull(m,.96)
 		pull(m,1.)

@@ -83,6 +83,7 @@ var shift_locked := false
 var shift_motion := 0
 var impression_setting := 3
 var pitch := 12
+var half_backspace := 0.0
 var position := DEFAULT_LEFT
 var line := 0.0
 var line_spacing := 1.0
@@ -110,6 +111,9 @@ var active: Dictionary
 var queued_key := ""
 var space_stored := false
 var blocked_keys: Dictionary[String, String] = {}
+# Independent shadow histories allow comparison after a stroke without
+# replaying keystrokes into the live machine. Absolute angle in teeth.
+var spring_heads := [0.,0.,0.,0.,0.,0.]
 var last: Dictionary
 var impressions: Array[Dictionary] = []
 var print_count := 0
@@ -446,6 +450,7 @@ func engage_key(key: String, hand: bool, releasing_space := false) -> bool:
 		selector_code = Selector.encode(int(address.tilt), int(address.rotate))
 	blocked_keys.erase(key)
 	active = {
+		"spring_start":spring_heads.duplicate(),
 		"key": key, "shift": int(shift_position), "face": address, "selector_code": selector_code,
 		"from_space_storage": releasing_space,
 		"hand_driven": hand and hand_cycle_key(key), "drive_start": operational_angle,
@@ -616,6 +621,196 @@ func cycle_duration(cycle: Dictionary) -> float:
 			return 0.045 + distance / CARRIER_RETURN_SPEED
 	return float(specification["cycle_seconds"])
 
+# During linear case travel or a pause, the maximum occurs at an endpoint.
+func wind_down(head: float, home: float, setting: int, seconds: float) -> float:
+	var cycles := seconds/float(specification.get("cycle_seconds",.065))
+	return maxf(home,head-cycles*Selector.RATE*Selector.PRELOAD[setting])
+
+func settle_springs(seconds: float):
+	for i in spring_heads.size():
+		spring_heads[i] = wind_down(spring_heads[i],11.*shift_position,i,seconds)
+
+# Keep indexing error downstream of the pulley, including during idle.
+func index_after(cycle: Dictionary, setting: int, bias: float, seconds: float) -> float:
+	var result := capture_result(cycle,setting)
+	var end := captured_spring(cycle,1.,setting,result)
+	return bias+wind_down(end.head,11.*cycle.shift,setting,seconds)
+
+func spring_preview(cycle: Dictionary, at: float, setting: int) -> Dictionary:
+	var home := 11.*int(cycle.shift)
+	var initial: float = cycle.spring_start[setting]-home if cycle.has("spring_start") else 0.
+	var state := Selector.spring_state(int(cycle.selector_code.rotate),at,specification.timing,initial,setting)
+	state.head += home
+	state.initial = initial
+	return state
+
+const Capture = preload("res://machines/serena/SerenaCapture.gd")
+
+func capture_result(cycle: Dictionary, setting: int, offset := 0.) -> Dictionary:
+	var at := Capture.entry_time(specification.timing)
+	var target := 11*int(cycle.shift)+int(cycle.face.rotate)
+	var head: float = (target if setting<0 else spring_preview(cycle,at,setting).head)+offset
+	var result := Capture.decide(head,target)
+	result.entry_time = at
+	return result
+
+# Independent T -> t bench only. The shift has paid out 11 teeth of slack.
+# Model a temporary bind ending at a fixed time after Shift returns.
+# Constant spring torque against viscous drag, starting from rest.
+static func free_travel(seconds: float, speed: float, tau := .010) -> float:
+	var t := maxf(0.,seconds)
+	return speed*(t-tau*(1.-exp(-t/tau)))
+
+func delayed_return(pause_ms: float, hold_ms: float, setting: int, bias: float, wait_ms: float) -> Dictionary:
+	var period := float(specification.cycle_seconds)
+	var speed: float = Selector.RATE*Selector.PRELOAD[setting]/period
+	var entry := Capture.entry_time(specification.timing)
+	var exit := lerpf(timing("rotate_detent_clear"),timing("rotate_detent_release"),
+		inverse_lerp(timing("rotate_detent_start"),timing("detent_end"),entry))
+	var delay := (hold_ms-pause_ms)*.001
+	var slack := maxf(0.,11.-free_travel(entry*period-delay,speed))
+	var hit := Capture.decide(bias+slack,0)
+	# Detent contact arrests motion. Restart only after both restraints clear.
+	var available := period-maxf(delay,exit*period)
+	hit.end_angle = bias+maxf(0.,slack-free_travel(available,speed))
+	hit.after = bias+maxf(0.,slack-free_travel(available+wait_ms*.001,speed))
+	hit.eta = INF
+	if slack==0.:
+		hit.eta = 0.
+	elif speed>0.:
+		hit.eta = maxf(0.,travel_time(slack,speed)-available)
+	return hit
+
+# Position-dependent resistance on the return stroke only. Distances are
+# teeth unwound from Shift. Torque is relative to nominal spring torque.
+const DRAG_TAU := .010
+
+static func travel_time(distance: float, terminal: float) -> float:
+	if distance<=0.: return 0.
+	if terminal<=0.: return INF
+	var lo := 0.
+	var hi := distance/terminal+DRAG_TAU
+	for i in 32:
+		var mid := (lo+hi)*.5
+		if free_travel(mid,terminal,DRAG_TAU)<distance: lo = mid
+		else: hi = mid
+	return hi
+
+# Start from rest at Shift release or after detent withdrawal. Match velocity
+# across the rub boundary. A taut tape limits travel during the shift.
+func rub_travel(start: float, seconds: float, pull: float, drag: float, width: float) -> float:
+	var scale := Selector.RATE/float(specification.cycle_seconds)
+	var remaining := maxf(0.,width-start)
+	if pull<=0. or (remaining>0. and pull<=drag*1.01): return start
+	var slow := scale*(pull-drag)
+	var crossing := travel_time(remaining,slow)
+	if seconds<=crossing:
+		return start+free_travel(seconds,slow,DRAG_TAU)
+	var speed := slow*(1.-exp(-crossing/DRAG_TAU))
+	var t := seconds-crossing
+	var position := start+remaining+free_travel(t,pull*scale,DRAG_TAU)+speed*DRAG_TAU*(1.-exp(-t/DRAG_TAU))
+	if start==0.:
+		position = minf(position,11.*seconds/float(specification.shift_seconds))
+	return minf(11.,position)
+
+func rub_return(pause_ms: float, drag: float, setting: int, bias: float, wait_ms: float, width := .8) -> Dictionary:
+	var period := float(specification.cycle_seconds)
+	var pull: float = Selector.PRELOAD[setting]
+	var entry := Capture.entry_time(specification.timing)
+	var exit := lerpf(timing("rotate_detent_clear"),timing("rotate_detent_release"),
+		inverse_lerp(timing("rotate_detent_start"),timing("detent_end"),entry))
+	var elapsed := float(specification.shift_seconds)+pause_ms*.001+entry*period
+	var start := rub_travel(0.,elapsed,pull,drag,width)
+	var hit := Capture.decide(bias+11.-start,0)
+	var available := period*(1.-exit)
+	hit.end_angle = bias+11.-rub_travel(start,available,pull,drag,width)
+	hit.after = bias+11.-rub_travel(start,available+wait_ms*.001,pull,drag,width)
+	hit.travel = start
+	hit.eta = INF
+	if start>=width:
+		hit.eta = maxf(0.,travel_time(11.-start,pull*Selector.RATE/period)-available)
+	elif pull>drag*1.01:
+		var lo := 0.
+		var hi := travel_time(11.-start,(pull-drag)*Selector.RATE/period)
+		for i in 26:
+			var mid := (lo+hi)*.5
+			if rub_travel(start,mid,pull,drag,width)<11.: lo = mid
+			else: hi = mid
+		hit.eta = maxf(0.,hi-available)
+	return hit
+
+# Same-case strike from home or immediately after a +5 stroke. Integrate
+# clockwise velocity in teeth/s. Tape payout limits spring-driven travel,
+# but the powered tape can always pull positive. Stop at first skirt contact.
+func keyboard_probe(steps: int, upper: int, pull: float, drag: float, following: bool, dt := .00005, uniform_drag := 0.) -> Dictionary:
+	var period := float(specification.cycle_seconds)
+	var timing_data: Dictionary = specification.timing
+	var stop := Capture.entry_time(timing_data)*period
+	var home := 11.*upper
+	var target := home+steps
+	var t := (timing("restore")-1.)*period if following else 0.
+	var head := home+(5. if following else 0.)
+	var tape := head
+	var velocity := 0.
+	var arrival := INF
+	while t<stop:
+		var next := minf(stop,t+dt)
+		if t<0.: next = minf(next,0.)
+		var span := next-t
+		var command := home+steps*Selector.positive_bail_at(next/period,timing_data)
+		if next<0.:
+			command = home+5.*Selector.positive_bail_at(1.+next/period,timing_data)
+		var rub := uniform_drag+(drag if head>10.2 and head<=11. else 0.)
+		if velocity>0. or pull>rub*1.01:
+			velocity = maxf(0.,velocity+span*((pull-rub)*Selector.RATE/period-velocity)/DRAG_TAU)
+		head -= velocity*span
+		if head<=command:
+			head = command
+			velocity = clampf((tape-command)/span,0.,velocity)
+		tape = command
+		t = next
+		if t>=0. and steps<0 and is_inf(arrival) and absf(head-target)<=Capture.PLAY:
+			arrival = t*1000.
+	return {"head":head,"arrival":arrival}
+
+# Virtual dynamometer, same pulley angle at equal nonzero speeds in each
+# direction. Signed tape torque in units of nominal spring torque. A negative
+# return reading would require pushing the tape, so reject that probe.
+func torque_pair(pull: float, friction: float, speed: float) -> Dictionary:
+	var damping := speed*float(specification.cycle_seconds)/Selector.RATE
+	var loss := friction+damping
+	return {"speed":speed,"outward":pull+loss,"returning":pull-loss,
+		"valid":speed>0. and pull>1.01*friction and pull>loss}
+
+# At the middle of a positive smoothstep rise the tape is taut, speed
+# peaks and acceleration is zero. No inertia term at this instant.
+func outward_midpoint(steps: int, pull: float, friction: float) -> float:
+	var rise := timing("select_end")-timing("select_start")
+	var speed := 1.5*steps/(rise*float(specification.cycle_seconds))
+	return torque_pair(pull,friction,speed).outward
+
+static func infer_torque(a: Dictionary, b: Dictionary) -> Dictionary:
+	if not a.valid or not b.valid or is_equal_approx(a.speed,b.speed): return {}
+	var loss_a: float = (a.outward-a.returning)*.5
+	var loss_b: float = (b.outward-b.returning)*.5
+	var slope: float = (loss_b-loss_a)/(b.speed-a.speed)
+	return {"pull":(a.outward+a.returning+b.outward+b.returning)*.25,
+		"friction":loss_a-slope*a.speed,"damping":slope}
+
+func captured_spring(cycle: Dictionary, at: float, setting: int, result: Dictionary) -> Dictionary:
+	var state := spring_preview(cycle,at,setting)
+	var exit := lerpf(timing("rotate_detent_clear"),timing("rotate_detent_release"),
+		inverse_lerp(timing("rotate_detent_start"),timing("detent_end"),result.entry_time))
+	if at<=result.entry_time: return state
+	# Keep the pulley at first contact through withdrawal. Play between
+	# ball sockets permits the skirt to center independently of the tape.
+	var command: float = state.head-state.slack
+	var floor_angle: float = result.entry-maxf(0.,at-exit)*Selector.RATE*state.pull
+	state.head = maxf(state.head,floor_angle)
+	state.slack = maxf(0.,state.head-command)
+	if state.slack>.000001: state.tension = 0.
+	return state
+
 func tick(seconds: float):
 	if seconds <= 0.0 or not is_finite(seconds) or active.get("hand_driven", false):
 		return
@@ -628,10 +823,13 @@ func tick(seconds: float):
 		advance_cycle(1.0 if spent == remaining else phase + spent / duration)
 		tick(seconds - spent)
 		return
+	var elapsed := seconds
 	seconds = motor.advance(seconds, powered, drive_speed(), operational_angle) / drive_speed()
+	if active.is_empty(): settle_springs(maxf(0.,elapsed-seconds))
 	while seconds > 0.0:
 		if active.is_empty():
 			if not powered:
+				settle_springs(seconds)
 				turn_drive(seconds * drive_speed())
 				return
 			var shift_seconds := float(specification.get("shift_seconds", 0.075))
@@ -643,10 +841,12 @@ func tick(seconds: float):
 					shift_motion = direction
 					shift_engaged.emit()
 			shift_position = move_toward(shift_position, float(shift_requested), spent / shift_seconds)
+			settle_springs(spent)
 			seconds -= spent
 			if shift_settled():
 				shift_motion = 0
 			if not shift_settled() or queued_key.is_empty():
+				settle_springs(seconds)
 				turn_drive((seconds + spent) * drive_speed())
 				return
 			turn_drive(spent * drive_speed())
@@ -765,7 +965,8 @@ func advance_cycle(next: float):
 			if paper_loaded:
 				active.paper_offset = paper_offset
 				active.paper_skew = paper_skew
-				var mark := {"position": active.origin, "line": active.line, "face": active.face.glyph,
+				active.half_retreat = half_retreat(active.origin)
+				var mark := {"position": active.origin - active.half_retreat, "line": active.line, "face": active.face.glyph,
 					"media_step": media_step, "media_track": media_track}
 				if active.impression_setting != 3:
 					mark.impression_setting = active.impression_setting
@@ -774,7 +975,7 @@ func advance_cycle(next: float):
 				if active.paper_skew != 0.0:
 					mark.paper_skew = active.paper_skew
 				if paper_grip_at_contact.is_valid():
-					var grip: Vector2 = paper_grip_at_contact.call(int(active.origin))
+					var grip: Vector2 = paper_grip_at_contact.call(int(mark.position))
 					if not grip.is_zero_approx():
 						active.grip_registration = grip
 						mark.grip_dx = grip.x
@@ -805,6 +1006,11 @@ func advance_cycle(next: float):
 		finish_cycle()
 
 func finish_cycle():
+	if not active.get("selector_code",{}).is_empty():
+		for i in spring_heads.size():
+			spring_heads[i] = captured_spring(active,1.,i,capture_result(active,i)).head
+	else:
+		settle_springs(cycle_duration(active)*phase)
 	active["rotor_offset"] = motor.pickup_offset
 	if active.key == RETURN_KEY and position == left_margin:
 		margin_released = false
@@ -916,7 +1122,19 @@ func phase_at_position(cycle: Dictionary, target: int) -> float:
 			high = middle
 	return (low + high) / 2.0
 
+func half_retreat(at_position: float) -> int:
+	return mini(roundi(half_backspace * column_step() * 0.5), maxi(0, floori(at_position - MIN_POSITION)))
+
 func pose(cycle: Dictionary, at: float) -> Dictionary:
+	var result := _drive_pose(cycle, at)
+	var offset := half_retreat(result.position)
+	if not cycle.is_empty() and cycle != active:
+		offset = int(cycle.get("half_retreat", 0))
+	if offset > 0:
+		result.position = maxf(MIN_POSITION, float(result.position) - offset)
+	return result
+
+func _drive_pose(cycle: Dictionary, at: float) -> Dictionary:
 	var base := {"impression_setting": impression_setting, "position": position, "tilt": 0.0, "rotate": 11.0 * shift_position,
 		"belt_travel": belt_travel, "motor_angle": motor.angle, "motor_pawl": motor.pawl,
 		"drive_angle": operational_angle, "clutch_release": 0.0, "latch_pawl": 0.0,

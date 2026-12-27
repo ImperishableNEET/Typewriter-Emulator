@@ -9,6 +9,9 @@ var latch: Node3D
 var bar: Node3D
 var bell: Node3D
 var set_arm: Node3D
+var tab_link: Node3D
+var tab_link_rest: Vector3
+var set_link: Node3D
 
 func setup(view) -> void:
 	var lever: Node3D = view.parts.TabLever
@@ -60,22 +63,33 @@ func setup(view) -> void:
 	geometry.beam(bar,Vector3(-16.0,0,0),Vector3(-16.0,-0.52,0.26),0.16,steel)
 	var key: Node3D = view.parts.TabKey
 	var key_at := frame.to_local(key.global_position)
-	bell = geometry.joint(view,"TabBellcrank",frame,Vector3(key_at.x,axle.y,key_at.z-2.4))
-	geometry.beam(bell,Vector3.ZERO,key_at-bell.position,0.18,steel)
-	geometry.beam(bell,Vector3.ZERO,axle+Vector3(-16,-0.52,0.26)-bell.position,0.12,steel)
+	# Both keyboard links run between the key well and the underside of the deck.
+	bell = geometry.joint(view,"TabBellcrank",frame,Vector3(key_at.x-0.72,6.1,6.2))
+	geometry.beam(bell,Vector3.ZERO,Vector3(0,0.10,key_at.z-0.6-6.2),0.18,steel)
+	tab_link = geometry.joint(view,"TabLink",frame,axle+Vector3(-16,-0.52,0.26))
+	tab_link_rest = tab_link.position
+	run(tab_link,[Vector3(-16,9.0,3.35),Vector3(-16,6.3,3.6),bell.position],0.12,steel)
 	var set_cap: Node3D = view.parts.TabRocker
 	var rocker_at := frame.to_local(set_cap.global_position)
 	var rack_end := frame.to_local(rack.global_position) + Vector3(-17.0,0,0)
 	set_arm = geometry.joint(view,"TabSetClearArm",frame,rack_end+Vector3(0,-0.55,0))
 	geometry.beam(set_arm,Vector3.ZERO,Vector3(0,0.55,0),0.16,steel)
-	geometry.beam(set_arm,Vector3.ZERO,rocker_at-set_arm.position,0.12,dark)
+	set_link = geometry.joint(view,"TabSetClearLink",frame,set_arm.position)
+	run(set_link,[Vector3(-16.6,6.3,4.6),Vector3(rocker_at.x,5.9,10.0),Vector3(rocker_at.x,6.2,11.0)],0.12,dark)
 	var bracket := geometry.joint(view,"TabSetClearBracket",carrier,carrier.to_local(common.global_position))
 	geometry.beam(bracket,Vector3(-0.42,-0.62,0.65),Vector3(0,-0.47,0.30),0.14,steel)
 	geometry.beam(bracket,Vector3(0,-0.47,0.30),Vector3(0,-0.28,0.21),0.14,bronze)
 	carrier.position = home
-	for joint in [nose,lever,stud,trigger,latch,bar,bell,set_arm,bracket]:
+	for joint in [nose,lever,stud,trigger,latch,bar,bell,tab_link,set_arm,set_link,bracket]:
 		for surface in joint.find_children("*","MeshInstance3D",true,false):
 			surface.layers = 1 | (1 << 5)
+
+func run(joint: Node3D, points: Array, width: float, material: Material) -> void:
+	var from := Vector3.ZERO
+	for point in points:
+		var to: Vector3 = point - joint.position
+		geometry.beam(joint,from,to,width,material)
+		from = to
 
 func apply(view, pose: Dictionary) -> void:
 	var engaged := float(pose.get("tab_lever",0.0))
@@ -84,7 +98,10 @@ func apply(view, pose: Dictionary) -> void:
 	lever.position.x += float(pose.get("tab_lever_slide",0.0))*view.MM_PER_UNIT/10.0
 	var key := float(pose.get("tab_key",0.0))
 	trigger.rotation.x = -0.22*key
-	bell.rotation.x = -0.10*key
+	bell.rotation.x = 0.08*key
+	tab_link.position = tab_link_rest + Vector3(0,0.06,0.11)*key
 	bar.rotation.x = -0.22*key
 	latch.rotation.z = 0.32*float(pose.get("tab_latch",0.0))
-	set_arm.rotation.x = 0.18*(float(pose.get("tab_set_key",0.0))-float(pose.get("tab_clear_key",0.0)))
+	var rocker := float(pose.get("tab_set_key",0.0))-float(pose.get("tab_clear_key",0.0))
+	set_arm.rotation.x = 0.18*rocker
+	set_link.rotation.x = 0.035*rocker

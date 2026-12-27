@@ -9,6 +9,7 @@ var depth = 0.
 var initial = 0.
 var start = Vector2.ZERO
 var contact = false
+const RETURN_RATE=16.
 var returning = false
 var grab_fraction = 1.
 var fractions = {}
@@ -103,8 +104,10 @@ func pick(pos:Vector2,radius:float)->Dictionary:
 		best={"label":label,"distance":dist,"tip":tip}
 	return best
 
+var start_column=0
 func begin(label:String,pos:Vector2,shifted:bool):
 	caught_origin=m.key_grabs.jam_snapshot() if m.writer.data.jammed else {}
+	start_column=m.writer.data.col
 	initial=current(label)
 	if returning and key!="" and key!=paths[label].get("key",""):
 		m.key_grabs.set_bar(key,0.)
@@ -166,7 +169,7 @@ func finish(cancelled:bool):
 
 func update(dt:float):
 	if returning:
-		depth=move_toward(depth,0.,dt*16.)
+		depth=move_toward(depth,0.,dt*RETURN_RATE)
 		if depth==0.:
 			m.key_grabs.set_bar(key,0.)
 			key=""

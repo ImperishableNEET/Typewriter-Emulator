@@ -38,11 +38,12 @@ enamel = material("Olympia • warm ivory enamel", (.70,.64,.49), .16,.31)
 base = material("Olympia • textured basalt chassis", (.17,.16,.14), .32,.54)
 ivory = material("Olympia • cream keytop", (.82,.775,.638), .02,.32)
 sage = material("Olympia • sea green controls", (.34,.49,.375), .05,.31)
-steel = material("Olympia • bright steel", (.61,.62,.60), .82,.25)
+steel = material("Olympia • bright steel", (.74,.74,.72), 1.0,.16)
 barsteel = material("Olympia • typebar steel", (.38,.375,.34), .70,.32)
 dark = material("Olympia • phosphated iron", (.053,.054,.051), .65,.39)
 rubber = material("Olympia • platen rubber", (.032,.030,.028), .03,.74)
 black = material("Olympia • black legends", (.013,.013,.012), .03,.44)
+satin = material("Olympia • satin type segment", (.30,.27,.23), .70,.42)
 red = material("Olympia • red silk", (.32,.022,.029), .0,.82)
 ribbonblack = material("Olympia • black silk", (.028,.019,.025), .0,.82)
 teal = material("Olympia • segment medallion", (.112,.18,.18), .24,.46)
@@ -632,7 +633,7 @@ def fan_sector(name,rad1,rad2,z,thick,mat):
     xy=arc(rad2,angles)+arc(rad1,reversed(angles))
     return skin(name,[[(x,y,k) for x,y in xy] for k in (z,z+thick)],mat,basket,.009)
 fan_sector("Cast smile-shaped typebar rest",1.28,1.335,.692,.045,barsteel)
-fan_sector("Segment comb",.48,.698,.72,.041,steel)
+fan_sector("Segment comb",.48,.698,.72,.041,satin)
 fan_sector("De Luxe segment face",.015,.456,.757,.047,teal)
 text("De Luxe script","De Luxe",(0,.730,.805),.124,ivory,basket,0,script)
 printing_keys.sort(key=lambda entry:(entry[0],entry[1]))
@@ -785,30 +786,69 @@ rod("Escapement spindle",(.27,.925,.52),(.27,1.10,.52),.027,brass,wheel)
 rack=pivot("HildaCarriageRack",(0,1.06,.52+pinion_radius),car)
 # The cut edge is one continuous mesh along the carriage.
 edge=[]
-for t in range(-65,65):
+rack_end=57
+for t in range(-rack_end,rack_end):
     for f,h in ((0,.006),(.35,-.006),(.55,-.006),(.92,.006)):
         edge.append(((t+f)*pitch,.52+pinion_radius+h))
-edge.extend([(65*pitch,.52+pinion_radius+.029),(-65*pitch,.52+pinion_radius+.029)])
-skin("Toothed carriage rack",[[(x,y,z) for x,z in edge] for y in (1.04,1.08)],dark,rack)
+edge.extend([(rack_end*pitch,.52+pinion_radius+.029),(-rack_end*pitch,.52+pinion_radius+.029)])
+skin("Toothed carriage rack",[[(x,y,z) for x,z in edge] for y in (1.04,1.08)],steel,rack)
+# Photos 03 and 12: the teeth are cut in the lower edge of a bright plate that
+# hangs beneath the platen between the bearing cheeks. Its height is estimated.
+rail_x=rack_end*pitch
+skin("Polished carriage rail plate",[[(x,1.062,.622),(x,1.080,.622),(x,1.096,.955),(x,1.078,.955)]
+     for x in (-rail_x,rail_x)],steel,car,.003)
+for s in (-1,1):
+    box("Carriage rail end bracket",(s*1.463,1.087,.948),(.05,.05,.05),steel,car,.004)
 support=pivot("HildaDogBracket",(.27,1.0,.40),frame)
 bracket=[(.158,.328),(.382,.328),(.382,.372),(.325,.398),
          (.307,.527),(.295,.547),(.247,.547),(.234,.522),(.214,.393),(.158,.372)]
 skin("Escapement rocker mounting plate",[[(x,y,z) for x,z in bracket] for y in (.990,1.004)],barsteel,support,.003)
 rod("Pinion shaft bronze bearing",(.27,.986,.52),(.27,1.011,.52),.034,brass,support,20)
-for label,side in (("Holding",1),("Receiving",-1)):
-    x=.27+side*.085
-    dog=pivot("Hilda"+label+"Dog",(x,.96,.35),frame)
-    # Forged dog with a narrow working face. Each nose reaches the
-    # same radius at a half-integral number of teeth from the other.
-    outline=[(.103,.340),(.098,.367),(.063,.402),(.049,.412),
-             (.044735,.412),(.045,.403),(.061,.380),(.068,.346),(.078,.332)]
-    skin(label+" escapement dog",[[ (.27+side*dx,y,z) for dx,z in outline ]
-                                 for y in (.945,.973)],steel,dog,.0012)
-    if label == "Holding":
-        rod("Holding dog trip heel",(x,.96,.35),(.315,.96,.35),.012,barsteel,dog)
-    rod(label+" dog bearing",(x,.930,.35),(x,1.006,.35),.016,brass,support,20)
-    rod(label+" pivot screw head",(x,.925,.35),(x,.931,.35),.019,dark,support,20)
-    box(label+" pivot screw slot",(x,.924,.35),(.023,.002,.003),barsteel,support,0)
+# Olympia SM9 pp.14-15 and SM8/9 pp.18-19, assembly 06/1115-000.2.
+# Relative layout fitted to the modeled starwheel, not measured tolerances.
+rock=pivot("HildaRocker",(.27,.943,.35),frame)
+fixed=pivot("HildaReceivingDog",(.261,.985,.3855),rock)
+loose=pivot("HildaHoldingDog",(.27,.954,.356),rock)
+def dog_plate(name, outline, front, rear, mat, parent):
+    skin(name,[[(x,y,z) for x,z in outline] for y in (rear,front)],mat,parent,.0011)
+for x in (.197,.343):
+    box("Rocker bearing ear",(x,.965,.35),(.014,.066,.042),barsteel,support,.003)
+    rod("Rocker trunnion",(x-.016,.943,.35),(x+.016,.943,.35),.009,steel,support,20)
+    rod("Rocker collar",(x-.009,.943,.35),(x+.009,.943,.35),.013,brass,support,20)
+box("28 Rocker folded bridge",(.27,.968,.351),(.132,.012,.026),barsteel,rock,.002)
+for x in (.211,.329):
+    box("28 Rocker cheek",(x,.955,.351),(.009,.039,.024),barsteel,rock,.002)
+dog_plate("28 Fixed pallet",[(.256,.35),(.289,.35),(.272,.364),(.2625,.3855),(.259,.3855),(.26,.365)],.98,.989,steel,fixed)
+box("Fixed pallet foot",(.272,.976,.352),(.032,.01,.018),barsteel,rock,.001)
+dog_plate("26 Loose dog",[(.253,.327),(.268,.318),(.28,.323),(.285,.351),(.284,.368),(.2835,.387),(.2834,.400),(.2795,.400),(.274,.381),(.251,.348)],.949,.959,steel,loose)
+rod("24 Spacer",(.27,.959,.356),(.27,.963,.356),.013,brass,rock,24)
+rod("25 Shoulder",(.27,.943,.356),(.27,.968,.356),.006,barsteel,rock,20)
+rod("25 Bearing screw",(.27,.941,.356),(.27,.949,.356),.015,satin,rock,28)
+box("Bearing screw slot",(.27,.9408,.356),(.023,.0006,.0024),dark,rock,0)
+box("Trip heel",(.315,.958,.344),(.029,.026,.009),steel,rock,.001)
+box("30 Spring anchor plate",(.214,.935,.362),(.009,.012,.045),barsteel,rock,.001)
+box("28 Lower tongue",(.247,.968,.329),(.023,.012,.05),barsteel,rock,.002)
+box("Seat flange",(.247,1.001,.334),(.026,.02,.009),satin,support,.001)
+box("Compression seat",(.247,1.008,.314),(.026,.01,.047),satin,support,.002)
+def coil(name, start, end, radius, turns, wire, parent):
+    # Local X is the spring axis. The engine follows both seats at runtime.
+    root=pivot(name,start,parent)
+    span=Vector(end)-Vector(start)
+    length=span.length
+    rings=[]
+    for i in range(turns*14+1):
+        u=i/(turns*14)
+        angle=u*turns*math.tau
+        radial=Vector((0,math.cos(angle),math.sin(angle)))
+        axis=Vector((1,0,0))
+        center=Vector(start)+axis*(length*u)+radius*radial
+        rings.append([center+wire*(radial*math.cos(j*math.tau/8)+axis*math.sin(j*math.tau/8)) for j in range(8)])
+    skin(name+" winding",rings,steel,root)
+    root.rotation_euler.z=math.atan2(span.y,span.x)
+rod("Anchor stud",(.214,.923,.376),(.214,.94,.376),.004,steel,rock)
+rod("Loose dog stud",(.276,.923,.376),(.276,.954,.376),.004,steel,loose)
+coil("HildaDogSpring",(.214,.928,.376),(.276,.928,.376),.004,13,.00125,rock)
+coil("HildaRockerSpring",(.247,.974,.316),(.247,1.003,.316),.008,4,.0011,frame)
 # SM9 catalogue, printed plates 10 and 14: right-side bell crank and wire
 # operate the rear pull lever and rack-space dog. Pin locations are estimated.
 crank=pivot("HildaBackspaceCrank",(1.320,.10,.36),frame)
@@ -889,9 +929,9 @@ for i in range(81):
     if i%10==0:
         text("Carriage scale "+str(i),str(i),(x,1.327,1.284),.032,black,car,math.pi/2)
 # The two rubber riders in owner photo 23 sit on a common bright bar.
-# Seat their treads tangent to the platen at rest, with independent X travel.
+# Seat their treads against the wrapped sheet at rest, with independent X travel.
 bail_y = .982
-bail_z = axle_z + math.sqrt((.12+.05)**2 - (bail_y-axle_y)**2)
+bail_z = axle_z + math.sqrt((.123+.05)**2 - (bail_y-axle_y)**2)
 bail = pivot("HildaPaperBail",(0,1.19,1.115),car)
 rod("HildaBailRod",(-1.39,bail_y,bail_z),(1.39,bail_y,bail_z),.014,steel,bail,24)
 # Olympia's early SM diagram locates the thumb lever between the right knob
@@ -953,17 +993,22 @@ rod("Return shoulder pin",(-1.515,1.304,1.167),(-1.515,1.304,1.204),.038,barstee
 sections=[(-1.513,1.322,1.190,.085,.022),(-1.515,1.249,1.191,.091,.022),
           (-1.536,1.215,1.209,.086,.027),(-1.567,1.155,1.351,.074,.032),
           (-1.586,1.117,1.407,.077,.027),(-1.60,1.087,1.423,.083,.023),
-          (-1.659,.778,1.424,.085,.024),(-1.694,.59,1.424,.100,.032),
-          (-1.704,.552,1.424,.116,.108),(-1.711,.519,1.424,.116,.122),
-          (-1.873,-.453,1.423,.101,.137),(-1.875,-.48,1.420,.094,.125)]
+          (-1.655,.778,1.424,.098,.022),(-1.694,.59,1.424,.118,.022),
+          (-1.711,.519,1.424,.120,.022),(-1.772,.12,1.424,.096,.022),
+          (-1.845,-.33,1.424,.058,.022),(-1.873,-.453,1.423,.042,.022),
+          (-1.876,-.485,1.415,.036,.024)]
 def paddle_ring(x,y,z,w,h):
     return [(x-w*.5,y,z-h+.008),(x-w*.46,y,z-h),(x+w*.46,y,z-h),
             (x+w*.5,y,z-h+.008),(x+w*.5,y,z-.005),(x+w*.45,y,z),
             (x-w*.45,y,z),(x-w*.5,y,z-.005)]
 skin("Return formed chrome arm",[paddle_ring(*s) for s in sections],steel,ret,.004)
-grip_sections=[(-1.71,.527,1.404,.102,.078),(-1.715,.499,1.404,.122,.091),
-               (-1.871,-.438,1.402,.107,.102),(-1.874,-.462,1.398,.096,.093)]
-skin("HildaReturnGrip",[paddle_ring(*s) for s in grip_sections],dark,ret,.006)
+# Owner-confirmed continuous bright metal. The dark area in 02 is a
+# reflection on the turned-down flange. Keep its handle ID for picking.
+def panel_ring(x,y,top,bottom,thickness):
+    return [(x-thickness/2,y,bottom),(x+thickness/2,y,bottom),(x+thickness/2,y,top),(x-thickness/2,y,top)]
+panel=[(-1.757,.535,1.405,1.262),(-1.762,.505,1.405,1.236),(-1.807,.12,1.405,1.229),
+       (-1.861,-.33,1.405,1.222),(-1.881,-.445,1.404,1.226),(-1.884,-.470,1.400,1.250)]
+skin("HildaReturnGrip",[panel_ring(x+.002,y,top+.004,bottom-.006,.022) for x,y,top,bottom in panel],steel,ret,.003)
 # Owner photo 19: three burgundy capsule-shaped enamel indexes behind a screw;
 # the curled metal selector tab glides above this fixed sector.
 wine=material("Olympia engraved index enamel",(.103,.024,.023),0,.47)
@@ -992,11 +1037,20 @@ tongue=[(-1.457,1.038,1.178,.039,.083),(-1.461,1.082,1.274,.042,.036),
         (-1.458,1.087,1.304,.051,.021),(-1.467,1.066,1.323,.055,.016),
         (-1.471,1.043,1.323,.053,.016)]
 skin("HildaLineSpacingHandle",[paddle_ring(*s) for s in tongue],steel,line_selector,.004)
-guide=material("Olympia • amber transparent line guides",(.76,.60,.35),0,.19)
-guide.diffuse_color=(.76,.60,.35,.27)
-guide.node_tree.nodes.get("Principled BSDF").inputs["Alpha"].default_value=.27
+guide=material("Olympia • clear line guides",(.93,.91,.85),0,.08)
+guide.diffuse_color=(.93,.91,.85,.10)
+guide_edge=material("Olympia • amber guide edges",(.62,.36,.10),0,.22)
+guide.node_tree.nodes.get("Principled BSDF").inputs["Alpha"].default_value=.10
 for side in (-1,1):
-    box("Clear acrylic line guide",(side*.51,.889,1.129),(.67,.012,.125),guide,frame,.014)
+    # Owner overhead 004924 shows a shorter left guide. Keep both inner edges.
+    width = .40 if side < 0 else .67
+    center = side * (.175 + width / 2)
+    box("Clear acrylic line guide",(center,.864,1.129),(width,.012,.125),guide,frame,.014)
+    # Cut edges carry the amber tint in photos 12 and 19. The faces are clear.
+    for dz in (-.0625,.0625):
+        box("Line guide amber edge",(center,.864,1.129+dz),(width,.012,.005),guide_edge,frame,.001)
+    for dx in (-width/2,width/2):
+        box("Line guide amber edge",(center+dx,.864,1.129),(.005,.012,.125),guide_edge,frame,.001)
 
 # Centre mesh origins for direct manipulation and meaningful Blender selection.
 for obj in scene.objects:

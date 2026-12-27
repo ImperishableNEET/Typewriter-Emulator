@@ -46,6 +46,10 @@ func setup(rig):
 		if mesh:
 			emitters[key] = mesh
 	bind_machine(rig)
+	rig.return_travel_stopped.connect(func():
+		for voice in voices:
+			if voice.get_meta("action", "") in ["return", "return_short"]:
+				voice.stop())
 	for _index in 4:
 		step_voices.append(make_voice())
 	rig.inspection_pause_changed.connect(set_action_paused)

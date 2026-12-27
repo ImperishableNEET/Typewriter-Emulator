@@ -69,6 +69,23 @@ func run():
 	rig = desk.machine
 	desk.writer.reset()
 	desk.browse(-1)
+	check(rig.support_setting==2 and rig.support_travel==2., "Support starts upright and extended")
+	for target in [1.,0.]:
+		gesture("Paper bail")
+		check(rig.bail_position()==1.-target,"Click starts at current hinge angle")
+		rig._process(.115)
+		check(is_equal_approx(rig.bail_position(),.5),"Bail passes through half swing")
+		rig._process(.14)
+		check(rig.bail_position()==target,"Bail settles")
+	gesture("Paper bail")
+	rig._process(.07)
+	var partial: float = rig.bail_position()
+	gesture("Paper bail")
+	check(is_equal_approx(partial,rig.bail_position()),"Second click reverses without jumping")
+	rig._process(.25)
+	check(rig.bail_position()==0.,"Reversed bail settles closed")
+	rig.set_paper_support(0)
+	rig._process(1.)
 	gesture("Paper release")
 	gesture("Released sheet",Vector3.UP*5)
 	check(not desk.writer.data.sheet_loaded,"Withdrew the original sheet")
@@ -97,6 +114,9 @@ func run():
 	gesture("Released sheet",Vector3.LEFT*.28,true)
 	check(absf(desk.writer.data.paper_skew)<.025,"Straightened the card")
 	gesture("Paper release")
+	# The left rail stop can fall outside this narrow card.
+	desk.writer.move_col(desk.writer.bank_center_column())
+	rig.sync()
 	var blank := desk.writer.raster.get_data() as PackedByteArray
 	var key := surface_pixel(rig,[rig.caps["H"]],func(hit): return hit.get("label")=="H")
 	if key.is_finite():
