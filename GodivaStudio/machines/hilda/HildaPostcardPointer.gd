@@ -2,6 +2,7 @@ extends RefCounted
 
 var mesh: Mesh
 var vertices := PackedVector3Array()
+var indices := PackedInt32Array()
 var uvs := PackedVector2Array()
 var grip := Vector2.ZERO
 var depth := 0.
@@ -17,16 +18,20 @@ func hit(sheet: MeshInstance3D, origin: Vector3, direction: Vector3) -> Dictiona
 		var surface := mesh.surface_get_arrays(0)
 		vertices = surface[Mesh.ARRAY_VERTEX]
 		uvs = surface[Mesh.ARRAY_TEX_UV]
+		indices = surface[Mesh.ARRAY_INDEX]
 	var nearest := INF
 	var picked := {}
-	for i in range(0,vertices.size(),3):
-		var contact = Geometry3D.ray_intersects_triangle(local_origin,local_direction,vertices[i],vertices[i+1],vertices[i+2])
+	for i in range(0,indices.size(),3):
+		var a := indices[i]
+		var b := indices[i+1]
+		var c := indices[i+2]
+		var contact = Geometry3D.ray_intersects_triangle(local_origin,local_direction,vertices[a],vertices[b],vertices[c])
 		if contact == null: continue
 		var distance := local_origin.distance_squared_to(contact)
 		if distance >= nearest: continue
 		nearest = distance
-		var weights := Geometry3D.get_triangle_barycentric_coords(contact,vertices[i],vertices[i+1],vertices[i+2])
-		picked = {"point":sheet.to_global(contact), "uv":uvs[i]*weights.x+uvs[i+1]*weights.y+uvs[i+2]*weights.z}
+		var weights := Geometry3D.get_triangle_barycentric_coords(contact,vertices[a],vertices[b],vertices[c])
+		picked = {"point":sheet.to_global(contact), "uv":uvs[a]*weights.x+uvs[b]*weights.y+uvs[c]*weights.z}
 	return picked
 
 func arm(camera: Camera3D, picked: Dictionary):

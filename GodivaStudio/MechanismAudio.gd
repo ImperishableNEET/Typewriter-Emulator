@@ -72,12 +72,16 @@ func update_listener():
 	var eye_distance=maxf(0.,(camera.global_position-machine.inspection.focus).dot(basis.z))
 	listener.global_transform=Transform3D(basis,camera.global_position-basis.z*maxf(0.,eye_distance-distance))
 
+func take_generator(_tag: String) -> RandomNumberGenerator:
+	return rng
+
 func select_take(tag:String)->int:
 	var order:Array=orders.get(tag,[])
 	if order.is_empty():
 		for i in bank[tag].size():order.append(i)
+		var generator := take_generator(tag)
 		for i in range(order.size()-1,0,-1):
-			var j=rng.randi_range(0,i)
+			var j=generator.randi_range(0,i)
 			var temp=order[i];order[i]=order[j];order[j]=temp
 		if order.size()>1 and order.back()==last_take.get(tag,-1):order.reverse()
 	var take:int=order.pop_back()

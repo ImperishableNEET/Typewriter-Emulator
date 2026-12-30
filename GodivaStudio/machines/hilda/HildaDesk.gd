@@ -19,6 +19,8 @@ var next:Button
 var draft:Button
 var viewed_page := -1
 var save_timer := Timer.new()
+var autosave_thread := Thread.new()
+var autosave_path := ""
 var demo_timer := Timer.new()
 var demo_button:Button
 var demo_index := -1
@@ -264,7 +266,7 @@ func _ready():
 	add_child(save_timer)
 	save_timer.one_shot = true
 	save_timer.wait_time = 0.45
-	save_timer.timeout.connect(save_draft)
+	save_timer.timeout.connect(_autosave)
 	writer.ribbon_slack_changed.connect(func():
 		ribbon_readout.text = writer.ribbon_summary()
 		save_timer.start())
@@ -814,10 +816,45 @@ func stack_sheet():
 		browse(-1)
 	save_draft()
 
+# Only the detached snapshot crosses threads. The worker never reads
+# the live writer or touches the scene tree.
+func _write_snapshot(path: String, snapshot: Dictionary, preserve_backup: bool) -> bool:
+	var saved := preload("res://SessionStorage.gd").write_with_backup(
+		path, JSON.stringify(snapshot), preserve_backup)
+	_finish_completed_save.call_deferred()
+	return saved
+
+func _finish_completed_save():
+	if autosave_thread.is_started() and not autosave_thread.is_alive():
+		_finish_autosave()
+
+func _autosave():
+	if autosave_thread.is_alive():
+		save_timer.start()
+		return
+	_finish_autosave()
+	autosave_path = machine_profile.autosave_path
+	var snapshot: Dictionary = writer.data.duplicate(true)
+	var work := _write_snapshot.bind(autosave_path, snapshot, writer.recovered_autosave == autosave_path)
+	if autosave_thread.start(work) != OK:
+		save_draft()
+
+func _finish_autosave():
+	if not autosave_thread.is_started(): return
+	if not autosave_thread.wait_to_finish():
+		status.text = "Could not save Hilda’s draft"
+	elif writer.recovered_autosave == autosave_path:
+		writer.recovered_autosave = ""
+
+func _exit_tree():
+	_finish_autosave()
+
 func save_draft():
+	_finish_autosave()
 	if not writer.save_file(machine_profile.autosave_path): status.text = "Could not save Hilda’s draft"
 
 func switch_machine(target:String):
+	_finish_autosave()
 	release_inputs()
 	release_correcting_space()
 	machine.flush()

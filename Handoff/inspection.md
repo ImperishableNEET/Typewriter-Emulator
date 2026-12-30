@@ -71,3 +71,33 @@ The curve uses the eight experiment controls, drawband extension, selected time 
 The local Windows preview measured 240 draws per method across full stroke and holding impact. Plot callback median fell from 2.854 to 0.158 ms and p95 from 5.447 to 0.344 ms. The original sampled 102 or 103 poses per draw. The cached draw sampled zero on cursor moves. These timings cover the drawing callback, excluding the mechanism update and GPU presentation.
 
 All 22 curves and guide sets matched byte for byte, including changes to settings, width and stock. The 1,212 cursor poses included 264 rebound samples. The test also checks first impact, peak, separation, rebound and recontact for the four-tooth skip. All 13 graph captures matched exactly. The clearance sweep found no unintended crossings in the five test configurations.
+
+## Three-desk response comparison
+
+Run Handoff/desk_response.gd with Godot 4.4.1 console, --main-pack pointing to the Windows executable, --fixed-fps 60, --audio-driver Dummy and --script pointing to the harness. Use a fresh disposable APPDATA per run, HILDA_QA and SERENA_TEST_PROFILE set to isolated, and SHOTS pointing to an empty output folder. The comparison used the extracted 0.6.1 and local a1e8fae builds, 1440 × 900, RTX 3090, Compatibility renderer. Local traces are in Releases/desk-response-local under release and seeded.
+
+Five lines at 10, 6, 5, 6 and 8 simulation frames per key, each with a correction and return. Serena starts with 2,736 impressions. Manual touch and sound selection use a fixed seed. Both runs printed all 180 manual impressions per desk and 185 on Serena in order. PNGs and draft bytes matched across builds and every reloaded sheet matched its export. Timing runs from scripted dispatch to the draw completing the contact frame, excluding device input and monitor presentation.
+
+| Desk | Frame p95 (ms) | Dispatch to ink p95 (ms) | Return frame p95 (ms) |
+| --- | --- | --- | --- |
+| Godiva | 16.80 → 16.71 | 41.74 → 40.79 | 15.89 → 13.25 |
+| Hilda | 18.48 → 18.96 | 558.34 → 565.76 | 122.69 → 129.31 |
+| Serena | 212.28 → 18.14 | 267.10 → 53.53 | 18.04 → 17.93 |
+
+Hilda peaked at 1,176 ms to ink on frame 1106, the same frame as the 1,284 ms peak on 0.6.1. At 12 inputs per simulated second the 83.33 ms spacing is shorter than the 105.08 ms stroke duration. Check the action queue separately from sheet rebuilding during feed. Single runs are sensitive to host load. Hold packaging pending this work.
+
+## Hilda response and sheet rebuild
+
+The local source comparison used the same 1,799-frame sequence. Temporary probes timed each sheet rebuild and measured simulated dispatch to contact separately from rendering. The peak queue fell from nine actions to two. The simulated contact p95 fell from 650 to 67 ms across 220 strikes and spaces. Recovery runs at 2.5× with a waiting key outside inspection. The stroke approach, jams and service motions retain their timing. This is a presentation choice, with no measured Olympia recovery rate.
+
+Shared samples reduced median rebuild time from 100.2 to 18.9 ms over 46 rebuilds. The paired original builder matched all mesh arrays at the same feed positions. The two runs can sample different intermediate positions because the queue drains sooner. Front and angled views at the start, middle and end of return showed the sheet under the bail and no apparent new interference.
+
+Use HILDA_ONLY=1 and HILDA_REPLAY pointing to the original release/Hilda.json for complete draft replay. The benchmark supplies the recorded strike take before contact and checks each key. A free run with the same random seed produced the same sheet but different sound_take values because service and strike sounds share a random generator. The clean replay matched the 0.6.1 PNG and JSON byte for byte and the reloaded sheet matched. All 180 impressions were in order. Against 0.6.1 the clean local source measured 41.7 ms dispatch-to-ink p95 versus 558.3 ms and 27.2 ms return frame p95 versus 122.7 ms. The latter still exceeds a 60 Hz frame budget. Local traces are under Releases/desk-response-local in hbase, hverified, hpaired and hclean.
+
+## Hilda live audio and return timing
+
+The local HILDA_ONLY=1 benchmark selects sounds live. Both builds use the same independent service and strike shuffles and seed 21719. The reference uses the original 0.6.1 rig, and the candidate uses the new queue, sheet and autosave changes. The reference and final runs (hlivebase and hfinalworker) produced byte-identical 75,346-byte drafts and 77,714-byte PNGs. All six strike takes occurred. The untouched archived 0.6.1 draft still differs in sound_take alone because that build shares the shuffle generator. No take replay is used.
+
+The 450 ms autosave coincided with slow frames on the settled carriage. A detached snapshot now goes through the existing atomic backup writer on a worker thread. Explicit saves, machine switches and scene teardown wait for the worker. Isolated checks passed for snapshot isolation, explicit save ordering, recovery backup preservation and teardown.
+
+The final run had 180 return frames, all below 16.7 ms. Median 8.35 ms, p95 9.62 ms, peak 12.79 ms. The return update alone peaked at 7.70 ms. The full typing run had two frames above budget outside returns. The indexed sheet reuses depth samples and lights the two-sided paper from the face orientation in the shader. The picker uses the same triangle indices. Front and oblique views at the start, middle and end of return showed the sheet passing under the bail with no new visible interference. Local logs and views are in Releases/desk-response-local/hfinalworker.

@@ -33,6 +33,9 @@ render_mode cull_disabled, specular_disabled;
 uniform float close_exposure = 1.0;
 uniform sampler2D page : source_color, filter_linear;
 void fragment() {
+	// The page is a two-sided sheet. Use its actual face orientation
+	// for lighting without rebuilding the normals on every feed step.
+	NORMAL = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
 	vec3 inked = texture(page, UV).rgb;
 	vec3 stock = texture(page, vec2(0.0)).rgb;
 	ALBEDO = FRONT_FACING ? inked : mix(stock, inked, 0.06);
@@ -968,6 +971,10 @@ func _printed_to(half_line: float) -> float:
 	var lines := half_line + float(hand_paper.extra_feed) - float(hand_paper.remaining_feed())
 	return (float(writer.BASE) + lines * float(writer.LEADING) * .5) * COLUMN_PITCH / float(writer.PITCH)
 
+var sheet_indices := PackedInt32Array()
+var rigid_profile := []
+var rigid_rows := {}
+
 func _shape_sheet(dims: Vector2i, half_line: float) -> void:
 	var units_per_pixel := COLUMN_PITCH / float(writer.PITCH)
 	var total_height := dims.y * units_per_pixel
@@ -992,26 +999,85 @@ func _shape_sheet(dims: Vector2i, half_line: float) -> void:
 	for row in range(1, 36):
 		heights.append(total_height * row / 36.0)
 	heights.sort()
-	var mesh := SurfaceTool.new()
-	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Keep the original triangle winding and smoothing order. Adjacent
+	# cells share their sample points, including the postcard deformation.
 	var columns := 32
-	var previous := 0.0
-	for i in range(1, heights.size()):
-		var current := heights[i]
-		if is_equal_approx(current, previous): continue
-		for column in columns:
-			var left := float(column) / columns
-			var right := float(column+1) / columns
-			for corner in [Vector2(left, previous), Vector2(right, previous), Vector2(right, current),
-					Vector2(left, previous), Vector2(right, current), Vector2(left, current)]:
-				var uv := Vector2(corner.x, corner.y / total_height)
-				mesh.set_uv(uv)
-				var flat := Vector2((corner.x - 0.5) * width, printed_to-corner.y).rotated(float(writer.data.paper_skew))
-				var point := _surface_point(flat.x + float(writer.data.paper_side)*COLUMN_PITCH/.025, -flat.y)
-				mesh.add_vertex(postcard_flex.deform(uv,point))
-		previous = current
-	mesh.generate_normals()
-	sheet.mesh = mesh.commit()
+	var rows: Array[float] = [0.0]
+	for height in heights:
+		if not is_equal_approx(height, rows[-1]):
+			rows.append(height)
+	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var stride := columns+1
+	vertices.resize(rows.size()*stride)
+	uvs.resize(vertices.size())
+	var skew := float(writer.data.paper_skew)
+	var side := float(writer.data.paper_side)*COLUMN_PITCH/.025
+	var straight: bool = skew == 0. and postcard_flex.pull == Vector3.ZERO and not postcard_flex.has_residue
+	# The platen arc, roller nip and guide repeat at the same physical
+	# depths across feed steps. Invalidate when the constraints move.
+	if straight:
+		var profile := [width, side, writer.data.paper, bail_position(), support_travel,
+			postcard_flex.roller_center, postcard_flex.rollers]
+		if rigid_profile != profile or rigid_rows.size() > 512:
+			rigid_rows.clear()
+			rigid_profile = profile
+	var sources := PackedInt32Array()
+	var us := PackedFloat32Array()
+	var xs := PackedFloat64Array()
+	var groups := {}
+	for column in stride:
+		var u := float(column)/columns
+		us.append(u)
+		var x := Vector2((u-.5)*width,0.).x+side
+		xs.append(x)
+		var radius := smoothstep(.077,.097,postcard_flex.roller_distance(x)) if absf(x)<=1.38 else -1.
+		var group := Vector2(minf(absf(x),1.12),radius)
+		sources.append(groups.get(group,column))
+		if not groups.has(group): groups[group] = column
+	for row in rows.size():
+		var height := Vector2(0, rows[row]).y
+		var depth := -Vector2(0,printed_to-height).y
+		var v := height/total_height
+		var base := row*stride
+		if straight:
+			var samples: PackedVector3Array = rigid_rows.get(depth, PackedVector3Array())
+			var cached := not samples.is_empty()
+			if not cached: samples.resize(stride)
+			for column in stride:
+				if not cached:
+					var source := sources[column]
+					if source == column:
+						samples[column] = postcard_flex.clear_roller(_surface_point(xs[column],depth))
+					else:
+						var point := samples[source]
+						point.x = xs[column]
+						samples[column] = point
+				vertices[base+column] = samples[column]
+				uvs[base+column] = Vector2(us[column],v)
+			if not cached: rigid_rows[depth] = samples
+		else:
+			for column in stride:
+				var u := us[column]
+				var uv := Vector2(u,v)
+				var flat := Vector2((u-.5)*width, printed_to-height).rotated(skew)
+				uvs[base+column] = uv
+				vertices[base+column] = postcard_flex.deform(uv, _surface_point(flat.x+side, -flat.y))
+	if sheet_indices.size() != (rows.size()-1)*columns*6:
+		sheet_indices.clear()
+		for row in range(1,rows.size()):
+			for column in columns:
+				var index := row*stride+column
+				var top := index-stride
+				sheet_indices.append_array(PackedInt32Array([top, top+1, index+1, top, index+1, index]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = sheet_indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	sheet.mesh = mesh
 
 const Drive = Transfer.Drive
 
@@ -1406,16 +1472,22 @@ func _advance_action(delta: float) -> void:
 		_shift(shift_held or bool(writer.data.get("locked", false)) or (not grabbed_key.is_empty() and grabbed_shift), delta)
 		return
 	var remaining := delta
+	var finished_return := false
 	while not queue.is_empty():
 		var stroke: Dictionary = queue[0]
 		var event: Dictionary = stroke.event
 		var service := stroke.has("to_col")
 		var duration := float(event.motion_duration) if service else clampf(float(event.get("motion_duration", 0.105)), 0.055, 0.2)
-		var step := minf(remaining, duration - elapsed)
-		elapsed += step
+		# A waiting key can start as soon as the previous stroke settles.
+		# Keep the approach, service motions and inspection at their own rates.
+		var recovering: bool = not service and stroke.made_contact and not event.get("jam", false)
+		var rate := 2.5 if recovering and queue.size() > 1 and not linkage_view else 1.0
+		var step := minf(remaining, (duration - elapsed)/rate)
+		elapsed += step*rate
 		remaining -= step
 		var phase := minf(elapsed / duration, 1.0)
 		var label := str(event.key)
+		finished_return = label == "return"
 		if service:
 			var progress := smoothstep(0.0, 1.0, phase)
 			var feed := progress
@@ -1495,7 +1567,13 @@ func _advance_action(delta: float) -> void:
 		queue.pop_front()
 	if queue.is_empty():
 		_shift(shift_held or bool(writer.data.get("locked", false)), remaining)
-		sync()
+		if finished_return:
+			# The return has already posed the lever, carriage and platen.
+			# Settle the dogs without resampling the sheet or ribbon again.
+			_pose_dogs(correcting_space, correcting_space)
+			_sync_lodged_bars()
+		else:
+			sync()
 
 func pointer_ray(at: Vector2) -> Vector3:
 	return preload("res://machines/ReadingLens.gd").screen_ray(camera,at)

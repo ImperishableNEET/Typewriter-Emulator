@@ -12,6 +12,18 @@ const SERVICE_EMITTERS := {
 }
 var emitters: Dictionary = {}
 var shift_take := -1
+var service_rng := RandomNumberGenerator.new()
+var service_seed: int
+
+# A queued strike can reach the paper before or after a service sound.
+# Keep the two shuffle sequences independent of that timing.
+func take_generator(tag: String) -> RandomNumberGenerator:
+	if tag == "strike": return rng
+	if service_seed != rng.seed:
+		service_seed = rng.seed
+		service_rng.seed = hash([service_seed, "service"])
+	return service_rng
+
 var step_voices: Array[AudioStreamPlayer3D] = []
 var step_cursor := 0
 

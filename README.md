@@ -2,9 +2,15 @@
 
 Three typewriters from my desk, reconstructed in Godot. Type a line on the Hermes or the Olympia and the whole carriage moves under your hands. Switch to the IBM and the paper stays put while a little metal ball travels across the page.
 
-**[Download for Windows x64](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.1/Typewriter-Emulator-v0.6.1-Windows-x64.zip)** · [Watch all three with sound (17 seconds)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Three-desks-v0.6.0.mp4) · [What’s new in 0.6.1](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/tag/v0.6.1)
+**[Download for Windows x64](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.2/Typewriter-Emulator-v0.6.2-Windows-x64.zip)** · [Watch all three with sound (17 seconds)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Three-desks-v0.6.0.mp4) · [What’s new in 0.6.2](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/tag/v0.6.2)
 
 Extract the ZIP, open **Typewriter Emulator.exe**, and choose a desk from **Machines**. Each machine keeps its own draft. The app remembers where you left off.
+
+## What’s new in 0.6.2
+
+Godiva feeds the paper with less work on each return. Hilda keeps up with faster typing, saves drafts in the background and lets you trace a stroke across the escapement graph without recalculating the whole curve. Serena updates the ink where a letter strikes, even when the page is nearly full.
+
+[Watch the three desks in motion (14 seconds, silent)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.2/Three-desks-v0.6.2.mp4) · [Windows benchmark results](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.2/Benchmark.md)
 
 ## Wooting keyboards
 
@@ -30,13 +36,13 @@ Point at a line and scroll to zoom in. Middle-drag to pan and double-right-click
 
 **Try making a letter skip.** Open **Machine controls → Machine → Escapement faults** and type QHL on the test strip. Compare a normal stroke with **Skip** and **Pile**. Watch the mechanism leave an extra space or put two letters in the same spot.
 
-[Writing desk](docs/screenshots/godiva-desk-060.jpg) · [Service keys](docs/screenshots/godiva-service-keys.png) · [Godiva’s service guide](docs/Godiva-service.md)
+[Writing desk](docs/screenshots/godiva-desk-062.jpg) · [Close view](docs/screenshots/godiva-detail-062.jpg) · [Service keys](docs/screenshots/godiva-service-keys.png) · [Godiva’s service guide](docs/Godiva-service.md)
 
 ### Hilda · Olympia SM9 De Luxe
 
 | My Olympia with the return lever pulled across | Inside the emulator |
 | --- | --- |
-| ![Hilda’s ivory case, carriage and keyboard from above](docs/screenshots/hilda-real.jpg) | ![Hilda with her paper support extended and a line on the sheet](docs/screenshots/hilda-desk-060.jpg) |
+| ![Hilda’s ivory case, carriage and keyboard from above](docs/screenshots/hilda-real.jpg) | ![Hilda with her paper support extended and the carriage back at the left margin](docs/screenshots/hilda-desk-062.jpg) |
 
 I photographed Hilda’s impressions and recorded her keystrokes. You can hear those recordings as you type and see the little differences between her letters on the page.
 
@@ -55,7 +61,7 @@ I photographed Hilda’s impressions and recorded her keystrokes. You can hear t
 
 **Try diagnosing a misprint.** On my machine the ball would snap back toward two o’clock, and typing T and t could produce U, u, k or X. In **Service parts → Simulated repair**, clear the pulley rub first, then correct the indexing. Compare the letters after each change.
 
-[Writing desk](docs/screenshots/serena-desk-060.jpg) · [Correction strike](docs/screenshots/serena-correction.png) · [Serena’s service guide](docs/Serena-service.md)
+[Writing desk](docs/screenshots/serena-desk-062.jpg) · [Close view](docs/screenshots/serena-detail-062.jpg) · [Correction strike](docs/screenshots/serena-correction.png) · [Serena’s service guide](docs/Serena-service.md)
 
 ## Writing and repair
 
