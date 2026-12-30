@@ -18,6 +18,14 @@ var provisional_color := Color("#242420")
 var history: Array[Dictionary] = []
 var masks: Dictionary = {}
 var stock := STOCK_BOUNDS
+var raster: Image
+var bounds := Rect2i()
+var footprints: Array[Rect2i] = []
+var source_atlas: Texture2D
+var atlas_pixels: Image
+var source_baseline := NAN
+var source_glyphs: Dictionary
+var source_inferred: Dictionary
 
 static func stock_bounds(postcard: bool) -> Rect2i:
 	return POSTCARD_BOUNDS if postcard else STOCK_BOUNDS
@@ -26,47 +34,101 @@ func tint_inferred(color: Color):
 	if provisional_color == color:
 		return
 	provisional_color = color
-	history.clear()
+	clear_page()
 	masks.clear()
+
+func clear_page():
+	history.clear()
+	footprints.clear()
+	bounds = Rect2i()
+	raster = null
 	texture = null
 
 func update(marks: Array[Dictionary], atlas: Texture2D, glyphs: Dictionary, baseline: float,
 		inferred_glyphs: Dictionary = {}, postcard := false) -> bool:
 	var bounds_on_stock := stock_bounds(postcard)
-	if history == marks and stock == bounds_on_stock:
+	# The two displays can have different inferred-glyph colors. Sources
+	# belong to this compositor, as do the saved marks and their footprints.
+	var changed_source := atlas != source_atlas or baseline != source_baseline \
+		or glyphs != source_glyphs or inferred_glyphs != source_inferred
+	if changed_source:
+		clear_page()
+		masks.clear()
+		source_atlas = atlas
+		atlas_pixels = null
+		source_baseline = baseline
+		source_glyphs = glyphs.duplicate(true)
+		source_inferred = inferred_glyphs.duplicate(true)
+	if stock != bounds_on_stock:
+		clear_page()
+		stock = bounds_on_stock
+	elif not changed_source and history == marks:
 		return false
-	stock = bounds_on_stock
-	history = marks.duplicate(true)
-	texture = null
-	if history.is_empty():
+
+	# Copy only the changed suffix. An impression can be edited in place
+	# by its caller, so retaining a reference to the live array is unsafe.
+	var prefix := 0
+	var common := mini(history.size(), marks.size())
+	while prefix < common and history[prefix] == marks[prefix]:
+		prefix += 1
+	var append_only := prefix == history.size()
+	var dirty := Rect2i()
+	var next_bounds := bounds if append_only else Rect2i()
+	if not append_only:
+		for i in prefix:
+			next_bounds = enclosing(next_bounds, footprints[i])
+		for i in range(prefix, footprints.size()):
+			dirty = enclosing(dirty, footprints[i])
+	history.resize(prefix)
+	footprints.resize(prefix)
+	for i in range(prefix, marks.size()):
+		var mark := marks[i].duplicate(true)
+		var rect := footprint(mark, baseline, stock)
+		history.append(mark)
+		footprints.append(rect)
+		next_bounds = enclosing(next_bounds, rect)
+		dirty = enclosing(dirty, rect)
+	if not next_bounds.has_area():
+		bounds = Rect2i()
+		raster = null
+		texture = null
 		return true
 
-	# Stock space is centered on the first baseline, with y increasing down the page.
-	var footprints: Array[Rect2i] = []
-	var bounds := Rect2i()
-	for mark in history:
-		var rect := footprint(mark, baseline, stock)
-		footprints.append(rect)
-		if rect.has_area():
-			bounds = bounds.merge(rect) if bounds.has_area() else rect
-	if not bounds.has_area():
-		return true
-	left_pixel = bounds.position.x
-	first_line = float(bounds.position.y + baseline) / LINE_PIXELS
-	var sheet := Image.create(bounds.size.x, bounds.size.y, false, Image.FORMAT_RGBA8)
-	var atlas_image := atlas.get_image() if atlas else null
-	if atlas_image and atlas_image.is_compressed():
-		atlas_image.decompress()
-	for i in history.size():
+	# The compact image is in stock coordinates. Preserve the overlap when
+	# a new line extends the page or rewind removes the outermost marks.
+	var resized_page := bounds != next_bounds
+	if resized_page:
+		var resized := Image.create(next_bounds.size.x, next_bounds.size.y, false, Image.FORMAT_RGBA8)
+		var overlap := bounds.intersection(next_bounds)
+		if raster and overlap.has_area():
+			resized.blit_rect(raster, Rect2i(overlap.position - bounds.position, overlap.size),
+				overlap.position - next_bounds.position)
+		raster = resized
+		bounds = next_bounds
+		left_pixel = bounds.position.x
+		first_line = float(bounds.position.y + baseline) / LINE_PIXELS
+	var region := dirty.intersection(bounds)
+	if not region.has_area() and not resized_page: return true
+	var first := prefix
+	if not append_only and region.has_area():
+		# Lifts subtract alpha and overstrikes blend in order. Reconstruct
+		# only the damaged rectangle, including earlier marks beneath it.
+		raster.fill_rect(Rect2i(region.position - bounds.position, region.size), Color(0,0,0,0))
+		first = 0
+	var sheet := raster
+	for i in range(first, history.size()):
 		var mark := history[i]
-		var rect := footprints[i]
+		var rect := footprints[i].intersection(region)
 		if not rect.has_area():
 			continue
 		var face := String(mark.face)
 		var setting := clampi(int(mark.get("impression_setting", 3)), 1, 5)
 		var cache_key := face if setting == 3 else "%s/%d" % [face, setting]
 		if not masks.has(cache_key):
-			var specimen := make_mask(face, atlas_image, glyphs, inferred_glyphs, roundi(baseline))
+			if not atlas_pixels and source_atlas:
+				atlas_pixels = source_atlas.get_image()
+				if atlas_pixels.is_compressed(): atlas_pixels.decompress()
+			var specimen := make_mask(face, atlas_pixels, glyphs, inferred_glyphs, roundi(baseline))
 			if setting != 3:
 				adjust_transfer(specimen, setting)
 			masks[cache_key] = specimen
@@ -82,7 +144,7 @@ func update(marks: Array[Dictionary], atlas: Texture2D, glyphs: Dictionary, base
 		if skew == 0.0 and not fractional:
 			if mark.get("kind", "strike") == "lift":
 				var placement := Vector2i(cell_origin) - bounds.position
-				lift(sheet, mask, placement.x, placement.y)
+				lift(sheet, mask, placement.x, placement.y, Rect2i(destination, rect.size))
 				continue
 			var source := Rect2i(rect.position - Vector2i(cell_origin), rect.size)
 			sheet.blend_rect(mask, source, destination)
@@ -102,8 +164,17 @@ func update(marks: Array[Dictionary], atlas: Texture2D, glyphs: Dictionary, base
 				else:
 					existing = existing.blend(ink)
 				sheet.set_pixelv(destination + point, existing)
-	texture = ImageTexture.create_from_image(sheet)
+	# The dummy renderer does not expose in-place updates to get_image(),
+	# which the page exporter and headless checks use for readback.
+	if texture and not resized_page and DisplayServer.get_name() != "headless":
+		texture.update(sheet)
+	else:
+		texture = ImageTexture.create_from_image(sheet)
 	return true
+
+static func enclosing(area: Rect2i, rect: Rect2i) -> Rect2i:
+	if not rect.has_area(): return area
+	return area.merge(rect) if area.has_area() else rect
 
 # Approximate the film transferred at the selected impact velocity. Keep the
 # scanned specimen at the normal setting and its original footprint at all five.
@@ -182,9 +253,10 @@ func sample_mask(mask: Image, local: Vector2, fractional: bool) -> Color:
 		result += Color(tint.r * alpha, tint.g * alpha, tint.b * alpha, alpha)
 	return Color(result.r / result.a, result.g / result.a, result.b / result.a, result.a) if result.a > 0.0 else Color.TRANSPARENT
 
-func lift(sheet: Image, mask: Image, left: int, top := 0):
+func lift(sheet: Image, mask: Image, left: int, top := 0, clip := Rect2i()):
 	var origin := Vector2i(left, top)
 	var region := Rect2i(origin, mask.get_size()).intersection(Rect2i(Vector2i.ZERO, sheet.get_size()))
+	if clip.has_area(): region = region.intersection(clip)
 	for y in range(region.position.y, region.end.y):
 		for x in range(region.position.x, region.end.x):
 			var contact_alpha := mask.get_pixel(x - left, y - top).a

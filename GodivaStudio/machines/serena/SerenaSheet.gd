@@ -10,6 +10,16 @@ const Ink := preload("res://machines/serena/SerenaInk.gd")
 const DISPLAY_SCALE := INCH_PIXELS / 120.0 / Ink.PIXELS_PER_UNIT
 
 var paper_ink := Ink.new()
+var shared_ink: Ink
+
+func display_ink() -> Ink:
+	# The diagnostic tint belongs only to the close reader. Never apply it
+	# to the platen or reuse a page from a different stock or replay step.
+	if shared_ink and shared_ink.provisional_color == paper_ink.provisional_color \
+			and shared_ink.stock == Ink.stock_bounds(postcard) and shared_ink.history == marks:
+		return shared_ink
+	paper_ink.update(marks, atlas, glyphs, source_baseline, inferred_glyphs, postcard)
+	return paper_ink
 var atlas: Texture2D
 var glyphs: Dictionary
 var inferred_glyphs: Dictionary
@@ -61,11 +71,11 @@ func _draw():
 		var x := x_on_paper(inch * 120)
 		draw_line(Vector2(x, 45), Vector2(x, 53), Color("#9c927e"))
 		draw_string(font, Vector2(x - 5, 36), "%d" % (inch + 5), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
-	paper_ink.update(marks, atlas, glyphs, source_baseline, inferred_glyphs, postcard)
-	if paper_ink.texture:
+	var ink := display_ink()
+	if ink.texture:
 		draw_set_transform(pivot, paper_skew, Vector2.ONE * DISPLAY_SCALE)
-		var top_left := Vector2(paper_ink.left_pixel, paper_ink.first_line * Ink.LINE_PIXELS - source_baseline)
-		draw_texture_rect(paper_ink.texture, Rect2(top_left, paper_ink.texture.get_size()), false)
+		var top_left := Vector2(ink.left_pixel, ink.first_line * Ink.LINE_PIXELS - source_baseline)
+		draw_texture_rect(ink.texture, Rect2(top_left, ink.texture.get_size()), false)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var x := x_on_paper(cursor)
 	draw_colored_polygon(PackedVector2Array([

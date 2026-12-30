@@ -35,3 +35,16 @@ Run ../Handoff/hilda_reading.gd and ../Handoff/reading_desks.gd with graphical r
 The writing desks use the same wheel ratio and cursor anchor. Godiva shifts the orthographic center. Hilda and Serena shift the perspective frustum and use ReadingLens for picking. All three shade the display copy of the paper. The page raster, strike strength and exported ink remain independent of zoom.
 
 Methods consulted include Ericson, Real-Time Collision Detection §§5.1.9 and 5.5.1, Nystrom, Game Programming Patterns, Dirty Flag, and Game Programming Gems 6, Catto §2.5 pp. 182–184 on clipping and roundoff and St. John §5.3 p. 437 on interval bounds.
+
+## Serena full-page ink
+
+Local Windows OpenGL run with Godot 4.4.1. Set SERENA_TEST_PROFILE to isolated and use a fresh APPDATA per run. For the reference compositor, extract GodivaStudio/machines/serena/SerenaInk.gd from commit dfcb3c2 into a temporary file outside the project. Point INK_ORACLE at that file. Run --path GodivaStudio --audio-driver Dummy --script ../Handoff/serena_ink.gd. The same script supports --headless. It compares RGBA bytes, dimensions and placement, including correction, rewind, skew, partial ribbon, clipping and inferred tint. All 64 comparisons passed in both modes.
+
+For visible timing use --path GodivaStudio --fixed-fps 60 --audio-driver Dummy --script ../Handoff/serena_display.gd. Set SHOTS to a fresh directory for the final frame and textures. Compare the same script against a clean checkout of dfcb3c2. It seeds 48 lines, then types 24 letters through the powered mechanism. Frame times are wall time through frame_post_draw under a fixed simulation step. They exclude keyboard hardware and display scanout.
+
+| 3,077 impressions at completion | Original median | Retained median | Original p95 | Retained p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Contact frame | 211.59 ms | 12.41 ms | 240.49 ms | 13.81 ms |
+| Key to rendered frame | 233.47 ms | 26.59 ms | 263.22 ms | 29.02 ms |
+
+The final platen and reader RGBA images matched byte for byte. One control pixel outside the paper varied by one red level in the desktop screenshot. Both displays share the ordinary ink. The blue diagnostic reader uses an independent compositor. The separate full-page benchmark starts with 3,072 marks and adds 24 overstrikes. Median compositor time went from 123.92 to 7.83 ms in the graphical parity run, excluding the image comparison. This is a local measurement on one machine.

@@ -239,6 +239,8 @@ func _ready():
 	page_preview.hide()
 	view.media_inventory = mechanism.media_inventory
 	view.setup(mechanism.specification.get("rig", {}), sheet.atlas, mechanism.specification.keys)
+	if view.model_available:
+		sheet.shared_ink = view.paper_ink
 	mechanism.cycle_started.connect(view.overview_keys.record_cycle)
 	restore_media()
 	view.media_grab.state_changed.connect(func(): autosave.start())

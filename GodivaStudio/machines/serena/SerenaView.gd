@@ -519,7 +519,13 @@ func update_paper_mesh():
 
 func set_impressions(marks: Array[Dictionary], glyphs: Dictionary, baseline: float,
 		inferred_glyphs: Dictionary = {}):
-	if not model_available or not paper_ink.update(marks, specimen, glyphs, baseline, inferred_glyphs, postcard):
+	if not model_available:
+		return
+	var old_bounds := paper_ink.bounds
+	if not paper_ink.update(marks, specimen, glyphs, baseline, inferred_glyphs, postcard):
+		return
+	# With the same footprint the existing mesh and UVs still apply.
+	if old_bounds == paper_ink.bounds and source_baseline == baseline and ink_material.albedo_texture == paper_ink.texture:
 		return
 	source_baseline = baseline
 	ink_material.albedo_texture = paper_ink.texture
