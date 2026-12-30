@@ -101,7 +101,7 @@ func drag(pixel: Vector2):
 		return
 	var camera: Camera3D = view.camera
 	var at: Vector2 = view.pointer.viewport_point(pixel)
-	var hit = Plane(camera.global_basis.z,start).intersects_ray(camera.project_ray_origin(at),camera.project_ray_normal(at))
+	var hit = Plane(camera.global_basis.z,start).intersects_ray(camera.project_ray_origin(at),preload("res://machines/ReadingLens.gd").screen_ray(camera,at))
 	if hit == null: return
 	var entry: Dictionary = spans[id]
 	var node: MeshInstance3D = entry.node

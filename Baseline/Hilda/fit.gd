@@ -7,6 +7,16 @@ func check(ok: bool, message: String):
 		if errors < 4: push_error(message)
 		errors += 1
 
+# Clockwise star-shaped perimeter. Test the radial sector directly so a
+# ray through a distant vertex cannot double-count a polygon crossing.
+func inside_star(point: Vector2, shape: PackedVector2Array) -> bool:
+	var a := shape[-1]
+	for b in shape:
+		if a.cross(point)<=0. and point.cross(b)<=0.:
+			return (b-a).cross(point-a)<0.
+		a = b
+	return false
+
 func run():
 	if OS.get_environment("HILDA_QA") != "isolated":
 		quit(2)
@@ -21,11 +31,17 @@ func run():
 	var wheel = rig.pivots.HildaEscapeWheel
 	var rocker = rig.pivots.HildaRocker
 	check(rig.pivots.HildaHoldingDog.get_parent()==rocker and rig.pivots.HildaReceivingDog.get_parent()==rocker,"Dogs must ride the rocker")
-	var shape := PackedVector2Array()
-	for i in 20:
-		for pt in [[0,.102],[.32,.123],[.56,.123],[.95,.102]]:
-			var a: float = TAU*(i+pt[0])/20.
-			shape.append(Vector2(sin(a),cos(a))*pt[1]*1000.)
+	var axial: AABB = rig.star.transform*rig.star.mesh.get_aabb()
+	# The star is flexed at impact. Rebuild its projected perimeter from
+	# the actual end ring rather than testing against an unloaded wheel.
+	var order := {}
+	var original: PackedVector3Array = rig.star_rest.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for i in original.size():
+		var v := original[i]
+		if v.z>0.: order[atan2(v.x,v.y)] = i
+	var angles := order.keys()
+	angles.sort()
+	check(angles.size()==80,"Missing wheel stations")
 	for part in ["26 Loose dog","28 Fixed pallet"]:
 		var mesh = rig.model.find_child(part,true,false)
 		# Normal, late, fast/light and slow/heavy transfers.
@@ -34,11 +50,16 @@ func run():
 				var pose = rig.Transfer.sample(i*.002,1.,setup[0],setup[1],setup[2],0.,setup[3])
 				rig._pose_dogs(pose.release,pose.receive,pose.reset)
 				rig._place_column(pose.travel,0.,pose)
+				var ring: PackedVector3Array = rig.star.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+				var shape := PackedVector2Array()
+				for angle in angles:
+					var pt: Vector3 = rig.star.transform*ring[order[angle]]
+					shape.append(Vector2(pt.x,pt.y)*1000.)
 				var tx: Transform3D = wheel.global_transform.affine_inverse()*mesh.global_transform
 				var vertices: PackedVector3Array = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 				for vertex in vertices:
 					var q: Vector3 = tx*vertex
-					if q.z > .0445 and q.z < .0755 and Vector2(q.x,q.y).length() <= .123 and Geometry2D.is_point_in_polygon(Vector2(q.x,q.y)*1000.,shape):
+					if q.z > axial.position.z and q.z < axial.end.z and Vector2(q.x,q.y).length() <= .123 and inside_star(Vector2(q.x,q.y)*1000.,shape):
 						check(false,part+" inside tooth at sample "+str([i,setup]))
 						break
 				var spring = rig.pivots.HildaDogSpring

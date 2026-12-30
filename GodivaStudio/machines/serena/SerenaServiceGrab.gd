@@ -119,7 +119,7 @@ func begin(target: String, pixel: Vector2, point: Vector3, modified := false) ->
 			wheel_plane = Plane(axis, wheel_center)
 			wheel_radius = point - wheel_center
 			wheel_backtrack = 0.0
-			if wheel_radius.length() < 0.1 or absf(axis.dot(view.camera.project_ray_normal(view.pointer.viewport_point(pixel)))) < 0.10:
+			if wheel_radius.length() < 0.1 or absf(axis.dot(preload("res://machines/ReadingLens.gd").screen_ray(view.camera,view.pointer.viewport_point(pixel)))) < 0.10:
 				notice("Orbit toward the face of the hand cycle wheel and take hold of its rim")
 				return
 		id = target
@@ -370,7 +370,7 @@ func move_part(part: String) -> bool:
 func turn_wheel(pixel: Vector2) -> void:
 	var at: Vector2 = view.pointer.viewport_point(pixel)
 	var origin: Vector3 = view.camera.project_ray_origin(at)
-	var direction: Vector3 = view.camera.project_ray_normal(at)
+	var direction: Vector3 = preload("res://machines/ReadingLens.gd").screen_ray(view.camera,at)
 	var hit = wheel_plane.intersects_ray(origin, direction)
 	if hit == null:
 		wheel_radius = Vector3.ZERO

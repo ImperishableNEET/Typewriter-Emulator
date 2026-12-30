@@ -2,6 +2,10 @@
 
 Choose Hilda, then **Machine → Escapement study**. This opens a second, isolated machine. Close with Escape or Back to desk. The draft, loaded paper, ribbon and service settings on the writing desk stay separate.
 
+## Read the sheet
+
+On any writing desk, point at the line you want to read and scroll. The wheel follows the pointer from the first step and allows 8× more magnification than the original close limit. Middle-drag to pan. Double-click the right mouse button to reset the view. The zoomed paper is shaded to cut glare without altering the ink raster.
+
 ## Follow one keystroke
 
 1. In **Assembled**, pick any printing key. Drag Stroke to 46% to reach the ribbon. Compare black, red and stencil. Shift moves the segment. Choose Spacebar to see feed without a ribbon lift.
@@ -10,6 +14,12 @@ Choose Hilda, then **Machine → Escapement study**. This opens a second, isolat
 4. Compare **Pile** and **Skip**. The graph shows modeled carriage travel against stroke time. Drag the cursor with the Stroke slider. A pile holds the same column. A skip misses the first available locking tooth and travels two pitches. Choose Normal to reset all seven controls and replay.
 
 Try setting return delay to 14% with normal lift. Lower relative pull to 65%, then raise it to 150%. The faster carriage can pass the first tooth before the holding face gets back. These are experiments in the model, not service adjustments for a real Olympia.
+
+## Inspect tooth clearance
+
+Choose **Rocker** and **Skip**, then turn on **Inspect tooth clearance** to pause. Set Stroke to 80% with the slider or arrow keys. Both pallets should clear tooth 01. Compare **Normal** at 32.2%, when the loose dog bears against a tooth. The force calculation reports a lock independently of the geometry check.
+
+Each row shows the closest tooth to that pallet and a signed face margin in thousandths of one rack pitch. Red means the pallet surface enters the modeled tooth, amber means the result is near the numerical resolution, and positive values indicate separation. At a corner the margin measures a simultaneous offset of the tooth faces. It is unsuitable for setting a real machine's clearance.
 
 ## What the evidence supports
 

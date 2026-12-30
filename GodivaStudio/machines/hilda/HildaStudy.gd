@@ -27,6 +27,11 @@ var report := Label.new()
 var chart := Control.new()
 var play := Button.new()
 var running := false
+var clearance := preload("res://machines/hilda/HildaClearance.gd").new()
+var inspect := CheckButton.new()
+var readings := VBoxContainer.new()
+var margins: Array[Label] = []
+var overlays: Array[StandardMaterial3D] = []
 
 func caption(parent, text: String, points := 15) -> Label:
 	var label := Label.new()
@@ -48,12 +53,12 @@ func scale_row(parent, name_text, control, low, high, initial, suffix := "%"):
 	control.step = 1
 	control.value = initial
 	var number := Label.new()
-	number.custom_minimum_size.x = 52
+	number.custom_minimum_size.x = 85 if control == phase else 52
 	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(number)
 	number.text = str(initial)+suffix
 	control.value_changed.connect(func(v):
-		number.text = str(int(v))+suffix
+		number.text = ("%.3f" % v if control == phase and inspect.button_pressed else str(int(v)))+suffix
 		refresh())
 
 func setup(profile):
@@ -155,6 +160,7 @@ void fragment() {
 	fields.add_child(result)
 	result.add_theme_font_size_override("font_size",21)
 	fields.add_child(report)
+	clearance_panel(fields)
 	materials_panel(fields)
 	report.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var row := HBoxContainer.new()
@@ -296,6 +302,49 @@ func refresh():
 			"Receiver" if pose.receiving else "Holding",100.*t,pose.tooth_flex*1000.,
 			pose.dog_flex*1000.,pose.gap*1000.,pose.reaction]
 
+	if inspect.button_pressed:
+		update_clearance()
+
+func clearance_panel(parent):
+	inspect.name = "InspectClearance"
+	inspect.text = "Inspect tooth clearance"
+	parent.add_child(inspect)
+	parent.add_child(readings)
+	readings.hide()
+	for i in 2:
+		margins.append(caption(readings,"",15))
+		var overlay := StandardMaterial3D.new()
+		overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		overlays.append(overlay)
+	caption(readings,"Face margin in thousandths of rack pitch. Positive opens a gap. Negative indicates overlap. Geometry and scale are estimates.",14)
+	inspect.toggled.connect(func(on):
+		stop()
+		readings.visible = on
+		phase.step = .001 if on else 1.
+		if not on: phase.value = round(phase.value)
+		if not on:
+			for dog in rig.pallets: dog.material_overlay = null
+		phase.value_changed.emit(phase.value))
+
+func update_clearance():
+	for i in 2:
+		var dog = rig.pallets[i]
+		var reading = clearance.measure(rig.star,dog)
+		if reading.is_empty():
+			margins[i].text = "Unsupported wheel profile"
+			dog.material_overlay = null
+			continue
+		var gap: float = reading.margin
+		var near := absf(gap) <= 2.*clearance.EPS
+		var state := "Near" if near else ("Overlap" if gap < 0. else "Clear")
+		var color := Color("#f4c473") if near else (Color("#ff8878") if gap < 0. else Color("#91dfce"))
+		var label := "Loose dog" if i == 0 else "Fixed pallet"
+		margins[i].text = "%s · %02d    %+.2f   %s" % [label,reading.tooth+1,1000.*gap/rig.COLUMN_PITCH,state]
+		margins[i].modulate = color
+		overlays[i].albedo_color = Color(color,.58)
+		dog.material_overlay = overlays[i] if gap <= 2.*clearance.EPS else null
+
 func plot():
 	var span := chart.size.x
 	var start := window_start()
@@ -312,7 +361,7 @@ func plot():
 		for pt in points: peak = maxf(peak,absf(pt.y))
 		for i in points.size(): points[i].y = 30.+25.*points[i].y/peak
 	chart.draw_polyline(points,Color("#9ae3cc"),2.,true)
-	var cursor := points[int(phase.value)]
+	var cursor := points[int(phase.value)].lerp(points[mini(100,int(phase.value)+1)],fmod(phase.value,1.))
 	chart.draw_line(Vector2(cursor.x,0),Vector2(cursor.x,60),Color("#ffc077"))
 	chart.draw_circle(cursor,4.,Color("#ffc077"))
 

@@ -188,7 +188,7 @@ func drag(pixel: Vector2) -> void:
 
 func pointer_plane(pixel: Vector2, normal: Vector3, through: Vector3) -> Variant:
 	var at: Vector2 = view.pointer.viewport_point(pixel)
-	return Plane(normal, through).intersects_ray(view.camera.project_ray_origin(at), view.camera.project_ray_normal(at))
+	return Plane(normal, through).intersects_ray(view.camera.project_ray_origin(at), preload("res://machines/ReadingLens.gd").screen_ray(view.camera,at))
 
 func hinge_depth(offset: Vector2) -> float:
 	if actuation_axis.length() < 16.0:

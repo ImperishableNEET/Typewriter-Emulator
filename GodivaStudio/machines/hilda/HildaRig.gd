@@ -1,4 +1,5 @@
 extends SubViewportContainer
+const Lens = preload("res://machines/ReadingLens.gd")
 ## Operator viewport for Hilda's articulated GLB. Writer owns the strike and
 ## sheet state. The escapement steps after the slug touches the ribbon.
 signal key_pressed(shifted: bool)
@@ -29,11 +30,13 @@ const INSTALLED_RIBBON := "Installed ribbon"
 const PAPER_SHADER := """
 shader_type spatial;
 render_mode cull_disabled, specular_disabled;
+uniform float close_exposure = 1.0;
 uniform sampler2D page : source_color, filter_linear;
 void fragment() {
 	vec3 inked = texture(page, UV).rgb;
 	vec3 stock = texture(page, vec2(0.0)).rgb;
 	ALBEDO = FRONT_FACING ? inked : mix(stock, inked, 0.06);
+	ALBEDO *= close_exposure;
 	ROUGHNESS = 1.0;
 }
 """
@@ -122,6 +125,8 @@ var replay_sheet: Image
 var yaw := 0.22
 var elevation := 0.48
 var distance := 7.45
+var lens_zoom := 1.0
+var lens_offset := Vector2.ZERO
 var rear_view := false
 var carriage_view := false
 var linkage_view := false
@@ -542,6 +547,13 @@ func _frame() -> void:
 	var fit := maxf(1.0, 1.28 / aspect)
 	camera.position = target + distance * fit * Vector3(sin(yaw) * cos(elevation), sin(elevation), cos(yaw) * cos(elevation))
 	camera.look_at(target)
+	if sheet_material.shader:
+		sheet_material.set_shader_parameter("close_exposure",lerpf(1.,.52,smoothstep(3.4,10.,lens_zoom)))
+	if lens_zoom == 1.:
+		camera.set_perspective(35.,.035,camera.far)
+	else:
+		var half_height := .035*tan(deg_to_rad(17.5))
+		camera.set_frustum(2.*half_height/lens_zoom,lens_offset*half_height,.035,camera.far)
 	if escapement_view:
 		escape_labels.queue_redraw()
 	if overview_labels.visible:
@@ -642,6 +654,8 @@ func set_rear_view(enabled: bool) -> void:
 	elevation = 0.14 if enabled else 0.48
 	distance = 6.5 if enabled else 7.45
 	camera_pan = Vector3.ZERO
+	lens_zoom = 1.
+	lens_offset = Vector2.ZERO
 	rear_fill.light_energy = 0.42 if enabled else 0.075
 	_frame()
 
@@ -1306,8 +1320,10 @@ func _pose_dogs(release: float, receive: float, reset_fraction := 0., lock := "a
 	var stroke := .4*receive + .6*release
 	_rotate_pivot(&"HildaRocker", .42*stroke)
 	var loose: Node3D = pivots.HildaHoldingDog
-	# Only take up the fitted angular clearance as the pallet enters.
-	var seat := .119*(1.-smoothstep(0.,.35,stroke))*(1.-reset_fraction)
+	# Fit the screw angle to the flank as the trunnion rocks. A smoothstep
+	# here leaves the nose behind during a late catch. The quadratic fits
+	# the zero-reset seat over 0..0.4, then fades out before neutral.
+	var seat := (.1208-.1376*stroke+.097*stroke*stroke)*(1.-smoothstep(.4,Transfer.NEUTRAL,stroke))*(1.-reset_fraction)
 	loose.transform = rest.HildaHoldingDog.rotated_local(Vector3.BACK, .4085*(reset_fraction+seat))
 	var rocker: Node3D = pivots.HildaRocker
 	_span_spring(&"HildaDogSpring",rest.HildaDogSpring.origin,loose.transform*Vector3(.006,.020,.026),.062)
@@ -1481,10 +1497,13 @@ func _advance_action(delta: float) -> void:
 		_shift(shift_held or bool(writer.data.get("locked", false)), remaining)
 		sync()
 
+func pointer_ray(at: Vector2) -> Vector3:
+	return preload("res://machines/ReadingLens.gd").screen_ray(camera,at)
+
 func _pick(pointer: Vector2, include_handles: bool) -> Dictionary:
 	var at := pointer * Vector2(view.size) / size.max(Vector2.ONE)
 	var origin := camera.project_ray_origin(at)
-	var direction := camera.project_ray_normal(at)
+	var direction := pointer_ray(at)
 	var nearest := INF
 	var picked := {}
 	var domains := [caps, control_meshes] if include_handles else [caps]
@@ -1537,7 +1556,7 @@ func _reseat_sheet(pointer: Vector2) -> bool:
 	if not sheet.visible: return false
 	var at := pointer * Vector2(view.size) / size.max(Vector2.ONE)
 	var origin := camera.project_ray_origin(at)
-	var direction := camera.project_ray_normal(at)
+	var direction := pointer_ray(at)
 	var point = _ray_hit(sheet,origin,direction)
 	if point == null: return false
 	for barrier in pick_barriers:
@@ -2131,7 +2150,16 @@ func _gui_input(event: InputEvent) -> void:
 				accept_event()
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed:
-					distance = clampf(distance * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 0.28 if escapement_view else 2.2, 11.0)
+					var inward: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
+					var desk := not (rear_view or linkage_view or carriage_view or escapement_view or backspace_view)
+					if desk and (lens_zoom > 1. or (inward and distance <= 7.45)):
+						var old := 1./lens_zoom
+						var current := clampf(old*Lens.step(inward),2.2/(7.45*Lens.EXTRA),1.)
+						if current > .999999: current = 1.
+						lens_zoom = 1./current
+						lens_offset = Lens.shift(lens_offset,event.position,size,old,current)
+					else:
+						distance = clampf(distance * Lens.step(inward),.28 if escapement_view else (7.45 if desk else 2.2),11.)
 					_frame()
 					accept_event()
 	elif event is InputEventMouseMotion and not grabbed_key.is_empty():
@@ -2149,7 +2177,7 @@ func _gui_input(event: InputEvent) -> void:
 		orbiting = orbiting and bool(event.button_mask & MOUSE_BUTTON_MASK_RIGHT)
 		panning = panning and bool(event.button_mask & MOUSE_BUTTON_MASK_MIDDLE)
 		if panning or (orbiting and event.ctrl_pressed):
-			var scale := 2.0 * distance * tan(deg_to_rad(camera.fov) * 0.5) / maxf(size.y, 1.0)
+			var scale := 2.0 * distance * maxf(1.,1.28*size.y/maxf(1.,size.x)) / lens_zoom * tan(deg_to_rad(35.) * 0.5) / maxf(size.y, 1.0)
 			camera_pan += scale * (-camera.global_basis.x * event.relative.x + camera.global_basis.y * event.relative.y)
 		elif orbiting:
 			yaw = wrapf(yaw - event.relative.x * 0.008, -PI, PI)

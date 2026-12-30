@@ -92,7 +92,7 @@ func pick(pointer: Vector2) -> Dictionary:
 		return {}
 	var pixel := viewport_point(pointer)
 	var origin := camera.project_ray_origin(pixel)
-	var direction := camera.project_ray_normal(pixel)
+	var direction := preload("res://machines/ReadingLens.gd").screen_ray(camera,pixel)
 	var nearest := INF
 	var result := {}
 	for mesh: MeshInstance3D in targets:
@@ -236,7 +236,7 @@ func move_margin(pointer: Vector2) -> void:
 
 func margin_axis(pointer: Vector2) -> float:
 	var pixel := viewport_point(pointer)
-	var direction := camera.project_ray_normal(pixel)
+	var direction := preload("res://machines/ReadingLens.gd").screen_ray(camera,pixel)
 	var offset := camera.project_ray_origin(pixel) - margin_start
 	var den := 1.0 - direction.x * direction.x
 	return (offset.x - direction.x * offset.dot(direction)) / den if den > 0.0001 else 0.0

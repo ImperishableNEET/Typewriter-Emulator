@@ -780,7 +780,9 @@ def tooth_wheel(name,y,width,radius,tip):
                 ring.append((.27+r*math.sin(angle),face_y,.52+r*math.cos(angle)))
         rings.append(ring)
     return skin(name,rings,steel,wheel)
-tooth_wheel("Escapement star wheel",.96,.031,.102,.123)
+# Preserve the fixed side at .9755 and clear the loose dog during a skip.
+# Axial fit inferred from modeled travel, not an Olympia measurement.
+tooth_wheel("Escapement star wheel",.9604,.0302,.102,.123)
 tooth_wheel("Carriage rack pinion",1.06,.03,pinion_radius-.006,pinion_radius+.006)
 rod("Escapement spindle",(.27,.925,.52),(.27,1.10,.52),.027,brass,wheel)
 rack=pivot("HildaCarriageRack",(0,1.06,.52+pinion_radius),car)

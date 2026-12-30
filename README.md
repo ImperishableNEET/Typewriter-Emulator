@@ -2,9 +2,17 @@
 
 Three typewriters from my desk, reconstructed in Godot. Type a line on the Hermes or the Olympia and the whole carriage moves under your hands. Switch to the IBM and the paper stays put while a little metal ball travels across the page.
 
-**[Download for Windows x64](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Typewriter-Emulator-v0.5.0-Windows-x64.zip)** · [Watch all three with sound (18 seconds)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.5.0/Three-desks-v0.5.0.mp4) · [What’s new in 0.5.0](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/tag/v0.5.0)
+**[Download for Windows x64](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Typewriter-Emulator-v0.6.0-Windows-x64.zip)** · [Watch all three with sound (17 seconds)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Three-desks-v0.6.0.mp4) · [What’s new in 0.6.0](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/tag/v0.6.0)
 
 Extract the ZIP, open **Typewriter Emulator.exe**, and choose a desk from **Machines**. Each machine keeps its own draft. The app remembers where you left off.
+
+## Read the type on the page
+
+Point at a line and scroll to zoom in. Middle-drag to pan and double-right-click to reset. All three desks now follow the cursor from the first wheel step. The close view reduces glare while preserving the original ink on the page.
+
+| Hermes 3000 | Olympia SM9 | Correcting Selectric II |
+| --- | --- | --- |
+| ![Godiva’s printed line](docs/screenshots/godiva-print-060.jpg) | ![Hilda’s printed line](docs/screenshots/hilda-print-060.jpg) | ![Serena’s printed line](docs/screenshots/serena-print-060.jpg) |
 
 ## See and hear the three desks
 
@@ -16,19 +24,21 @@ Extract the ZIP, open **Typewriter Emulator.exe**, and choose a desk from **Mach
 
 **Try making a letter skip.** Open **Machine controls → Machine → Escapement faults** and type QHL on the test strip. Compare a normal stroke with **Skip** and **Pile**. Watch the mechanism leave an extra space or put two letters in the same spot.
 
-[Writing desk](docs/screenshots/godiva-050.jpg) · [Service keys](docs/screenshots/godiva-service-keys.png) · [Godiva’s service guide](docs/Godiva-service.md)
+[Writing desk](docs/screenshots/godiva-desk-060.jpg) · [Service keys](docs/screenshots/godiva-service-keys.png) · [Godiva’s service guide](docs/Godiva-service.md)
 
 ### Hilda · Olympia SM9 De Luxe
 
 | My Olympia with the return lever pulled across | Inside the emulator |
 | --- | --- |
-| ![Hilda’s ivory case, carriage and keyboard from above](docs/screenshots/hilda-real.jpg) | ![Hilda with her paper support extended and a line on the sheet](docs/screenshots/hilda-050.jpg) |
+| ![Hilda’s ivory case, carriage and keyboard from above](docs/screenshots/hilda-real.jpg) | ![Hilda with her paper support extended and a line on the sheet](docs/screenshots/hilda-desk-060.jpg) |
 
 I photographed Hilda’s impressions and recorded her keystrokes. You can hear those recordings as you type and see the little differences between her letters on the page.
 
 **Try a carriage return by hand.** Type a few words, pull the lever partway, pause, then finish the return. Open **Machine → Escapement study** to follow a single key through the linkage.
 
-[Recorded strikes](docs/Recorded%20strikes.md) · [Key linkage](docs/screenshots/hilda-linkage.png) · [Hilda’s service guide](docs/Hilda-service.md)
+**Inspect the catch.** Choose **Rocker**, **Skip** and **Inspect tooth clearance**. Drag the stroke slider to 80% to see both pallets clear the wheel before the next catch.
+
+[Watch the skip in slow motion](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Hilda-escapement-v0.6.0.mp4) · [Clearance readout](docs/screenshots/hilda-clearance-060.jpg) · [Recorded strikes](docs/Recorded%20strikes.md) · [Key linkage](docs/screenshots/hilda-linkage.png) · [Hilda’s service guide](docs/Hilda-service.md)
 
 ### Serena · IBM Correcting Selectric II
 
@@ -39,7 +49,7 @@ I photographed Hilda’s impressions and recorded her keystrokes. You can hear t
 
 **Try diagnosing a misprint.** On my machine the ball would snap back toward two o’clock, and typing T and t could produce U, u, k or X. In **Service parts → Simulated repair**, clear the pulley rub first, then correct the indexing. Compare the letters after each change.
 
-[Writing desk](docs/screenshots/serena-050.jpg) · [Correction strike](docs/screenshots/serena-correction.png) · [Serena’s service guide](docs/Serena-service.md)
+[Writing desk](docs/screenshots/serena-desk-060.jpg) · [Correction strike](docs/screenshots/serena-correction.png) · [Serena’s service guide](docs/Serena-service.md)
 
 ## Writing and repair
 

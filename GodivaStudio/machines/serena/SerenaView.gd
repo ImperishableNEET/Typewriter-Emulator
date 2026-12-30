@@ -1,4 +1,5 @@
 extends SubViewportContainer
+const Lens = preload("res://machines/ReadingLens.gd")
 
 signal model_key_depth(key: String, depth: float)
 signal model_margin_moved(side: String, distance_cm: float)
@@ -46,10 +47,11 @@ var overview_labels_enabled := true
 var camera_orbit := Vector2.ZERO
 var camera_pan := Vector3.ZERO
 var camera_zoom := 1.0
+var reading_offset := Vector2.ZERO
 var framed_mode := -1
 var camera_distance := 1.0
 var camera_base_elevation := 0.0
-var free_camera_frame := {"orbit": Vector2.ZERO, "pan": Vector3.ZERO, "zoom": 1.0}
+var free_camera_frame := {"orbit": Vector2.ZERO, "pan": Vector3.ZERO, "zoom": 1.0, "lens": Vector2.ZERO}
 var calibration: Dictionary
 var model_available := false
 var sheet_node := Node3D.new()
@@ -354,7 +356,7 @@ func place_service_handles() -> void:
 		return
 	var anchor: Vector3 = service_handles[medium + "_leader"].global_position
 	var pixel := pointer.viewport_point(service_grab.preview.leader_pixel)
-	var point = Plane(camera.global_basis.z, anchor).intersects_ray(camera.project_ray_origin(pixel), camera.project_ray_normal(pixel))
+	var point = Plane(camera.global_basis.z, anchor).intersects_ray(camera.project_ray_origin(pixel), preload("res://machines/ReadingLens.gd").screen_ray(camera,pixel))
 	if point == null or anchor.distance_squared_to(point) < 0.0001:
 		return
 	var delta: Vector3 = point - anchor
@@ -943,11 +945,12 @@ func update_camera(x: float):
 		if framed_mode >= 0:
 			pointer.cancel()
 		if framed_mode == 0:
-			free_camera_frame = {"orbit": camera_orbit, "pan": camera_pan, "zoom": camera_zoom}
+			free_camera_frame = {"orbit": camera_orbit, "pan": camera_pan, "zoom": camera_zoom, "lens": reading_offset}
 		if camera_mode == 0:
 			camera_orbit = free_camera_frame.orbit
 			camera_pan = free_camera_frame.pan
 			camera_zoom = free_camera_frame.zoom
+			reading_offset = free_camera_frame.lens
 		else:
 			reset_camera_motion()
 		framed_mode = camera_mode
@@ -1058,7 +1061,18 @@ func update_camera(x: float):
 		RIBBON_VIEW: camera.cull_mask = 1 << (RIBBON_LAYER - 1)
 		Overview.MODE: camera.cull_mask = Overview.MASK | (1 << (tape_service.LAYER - 1))
 		_: camera.cull_mask = 1
-	var distance := offset.length() * camera_zoom
+	# For the writing desk, narrow the viewing cone instead of moving
+	# through the platen. Preserve the service cameras' dolly travel.
+	var lens := minf(1.,camera_zoom) if camera_mode == 0 else 1.
+	var distance := offset.length() * camera_zoom/lens
+	if lens < 1.:
+		var half_height := camera.near*tan(deg_to_rad(20.))
+		camera.set_frustum(2.*half_height*lens,reading_offset*half_height,camera.near,camera.far)
+	else:
+		camera.set_perspective(40.,camera.near,camera.far)
+	if platen_paper.material_override:
+		var stock := platen_paper.material_override as StandardMaterial3D
+		stock.albedo_color = Color("#f0e7d2").darkened(.20*(1.-smoothstep(.12,.42,lens)))
 	camera_distance = distance
 	var azimuth := atan2(offset.x, offset.z) + camera_orbit.x
 	camera_base_elevation = asin(offset.y / offset.length())
@@ -1078,6 +1092,7 @@ func reset_camera_motion():
 	camera_orbit = Vector2.ZERO
 	camera_pan = Vector3.ZERO
 	camera_zoom = 1.0
+	reading_offset = Vector2.ZERO
 
 func _gui_input(event: InputEvent):
 	if pointer.handle(event):
@@ -1085,7 +1100,13 @@ func _gui_input(event: InputEvent):
 		return
 	if event is InputEventMouseButton:
 		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			camera_zoom = clampf(camera_zoom * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 0.11, 3.0)
+			var old := camera_zoom
+			camera_zoom = clampf(old * Lens.step(event.button_index == MOUSE_BUTTON_WHEEL_UP), .11/Lens.EXTRA if camera_mode==0 else .11, 3.)
+			if camera_mode == 0:
+				reading_offset = Lens.shift(reading_offset,event.position,size,minf(1.,old),camera_zoom)
+				if camera_zoom >= .999999:
+					reading_offset = Vector2.ZERO
+					camera_zoom = maxf(1.,camera_zoom)
 			accept_event()
 		elif event.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			if event.pressed and event.double_click and event.button_index == MOUSE_BUTTON_RIGHT:
@@ -1095,7 +1116,7 @@ func _gui_input(event: InputEvent):
 		var right := bool(event.button_mask & MOUSE_BUTTON_MASK_RIGHT)
 		var pan: bool = bool(event.button_mask & MOUSE_BUTTON_MASK_MIDDLE) or (right and event.ctrl_pressed)
 		if pan:
-			var scale := 2.0 * camera_distance * tan(deg_to_rad(camera.fov) * 0.5) / maxf(size.y, 1.0)
+			var scale := 2.0 * camera_distance * tan(deg_to_rad(20.)) * (minf(1.,camera_zoom) if camera_mode==0 else 1.) / maxf(size.y, 1.0)
 			camera_pan += scale * (-camera.global_basis.x * event.relative.x + camera.global_basis.y * event.relative.y)
 			accept_event()
 		elif right:

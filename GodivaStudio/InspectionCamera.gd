@@ -33,6 +33,8 @@ func update(m):
 	if m.rail_view:focus.x+=m.travel*.5
 	var basis=Basis(Vector3.UP,m.yaw)*Basis(Vector3.RIGHT,-m.tilt)
 	var distance=m.zoom*1.44
+	# Keep the eye outside the sheet when magnifying the assembled desk.
+	if not m.cut and not m.rail_view:distance=maxf(distance,3.)
 	var eye=focus+basis.z*distance
 	var show_floor:bool=m.writer.data.show_floor and (not m.cut or m.tilt>=.08)
 	m.ground.visible=show_floor

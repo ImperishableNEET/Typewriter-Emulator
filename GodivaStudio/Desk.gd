@@ -536,7 +536,7 @@ func build_settings():
 	slider(paper_page,"bail_left","Left bail roller");slider(paper_page,"bail_right","Right bail roller")
 	lbl(keys_page,"Keyboard & shortcuts",21,FG,true)
 	var speed=settings_flow(keys_page);lbl(speed,"Paste speed");var speed_choice=opt(speed,["4 keys / sec","7 keys / sec","12 keys / sec","18 keys / sec"],func(i):pace=[4.,7.,12.,18.][i]);speed_choice.select(1)
-	var instructions=lbl(keys_page,machine_profile.operator_notes+"\nRight-click during a drag to cancel it. Double-click a control to restore its default, or a caught bar or linkage to free it. Two clicks on a printing key type twice. Right-drag to orbit, middle-drag or Ctrl+right-drag to pan, and scroll to zoom. Hide the floor for underside views. Turn off camera collision to move through the machine.\nChoose a shortcut button below to assign a function key.",15,SOFT)
+	var instructions=lbl(keys_page,machine_profile.operator_notes+"\nRight-click during a drag to cancel it. Double-click a control to restore its default, or a caught bar or linkage to free it. Two clicks on a printing key type twice. Right-drag to orbit, middle-drag or Ctrl+right-drag to pan, and scroll over a detail to zoom. Double right-click resets the view. Hide the floor for underside views. Turn off camera collision to move through the machine.\nChoose a shortcut button below to assign a function key.",15,SOFT)
 	instructions.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	var shortcuts=settings_flow(keys_page);lbl(shortcuts,"Shortcuts",15,SOFT)
 	for action in shortcut_keys:

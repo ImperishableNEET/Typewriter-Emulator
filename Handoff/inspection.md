@@ -1,0 +1,37 @@
+# Mechanical inspection and performance
+
+Run the scripts from the project root with Godot 4.4.1. Use a fresh temporary APPDATA directory for each run and set HILDA_QA and SERENA_TEST_PROFILE to isolated. The benchmark types on the mounted sheet.
+
+Use --path GodivaStudio --fixed-fps 60 --audio-driver Dummy --script ../Handoff/desk_benchmark.gd for the graphical run. The 1440 × 900 viewport uses 120 frames per phase. Frame times measure elapsed time between process frames. Dispatch measures synchronous desk calls and excludes keyboard hardware and display latency. The return phase contains one return per desk.
+
+| Desk | Idle median ms | Typing median ms | Typing p95 ms | Letter dispatch median ms |
+| --- | --- | --- | --- | --- |
+| Godiva | 8.44 | 8.31 | 11.47 | 0.287 |
+| Hilda | 8.38 | 8.32 | 11.31 | 0.227 |
+| Serena | 8.38 | 8.43 | 9.65 | 0.125 |
+
+Initial Windows OpenGL run on RTX 3090. For the isolated headless godiva_benchmark.gd run, set GODIVA_BENCH_PROFILE to the disposable APPDATA path and use --fixed-fps 60 --quit-after 1150. It measures 24 Returns and separates profile setup, sampling, indexing, normals and submission. Paired straight-sheet rebuild medians went from 32.38 to 20.10 ms for Letter and 8.38 to 4.60 ms for Postcard. Vertices, normals, UVs and indices matched across 80 poses including skew and lateral displacement. Host load affects timings.
+
+## Hilda clearance study
+
+Run --headless --path GodivaStudio --script ../Handoff/hilda_clearance.gd with the isolated profile above. Normal, Pile and Skip each use 1,001 regular samples, refinement near crossings and extra samples at modeled impacts. The test bounds residual loaded overlaps and rejects overlap beyond numerical resolution at an unrelated tooth or during free motion.
+
+The inspector transforms deformed pallet triangles into wheel coordinates, rejects separated bounds and clips against six planes of each extruded tooth. It closes each tooth at its root chord and excludes the wheel core. The signed uniform face offset differs from a Euclidean gap. Resolution is one millionth of a scene unit. Sampling cannot certify continuous clearance or detect every form of solid containment.
+
+On the local build based on d4b4c80, Skip at 80% showed the free loose dog entering tooth 01 by 0.000527 scene units. Changing rocker angle traded interference between pallets. Holding the fixed side at 0.9755 and moving the loose side from 0.9445 to 0.9453 in the generator cleared the crossing. The 0.0302 thickness is an inferred fit. Olympia SM9 parts pp. 14–15 and SM8/9 plates 18–19 support the layout. Owner views 15–18 do not resolve axial fit.
+
+For graphical comparison run ../Handoff/inspect_contact.gd with SHOTS set to an existing directory. Starwheel, Rocker and Assembled views include first contact, peak and rebound for the extreme four-tooth skip. The Slow and Fast cases now run in the standard sweep.
+
+### Four-tooth skip
+
+Set delay to 24%, pull to 150%, mass to 75% and springs to 125%. At 92.265625% the earlier get_faces() path reported -0.00000695 in scene units. Replaying the original pose with the indexed render vertices instead gave +0.00002142. The reported penetration was a measurement artifact. The same replay exposed a real timing mismatch at the first impact at 91.6408%. The loose dog was still +0.001507 away while the model was already compressing it.
+
+Using rigid link position analysis from Norton, Design of Machinery, §4.3, sweep the rocker at zero reset while retaining the wheel at the fourth stop. Fit the dog angle on its shoulder screw to the approaching flank. The fitted fraction 0.1208 - 0.1376 q + 0.097 q² covers rocker stroke q from 0 to 0.4 with a small positive fit margin. Fade out before neutral. These coefficients come from this mesh. They are not measured Olympia settings. Johnson, Contact Mechanics, p. 362, equations 11.40–41, informs the separate energy and recovery model. Spring rates, impact times and rebound energy are unchanged.
+
+The independent fit check projects the deformed end ring into the wheel plane, then compares each pallet vertex against the edge in its radial sector. This avoids counting intersections against distant teeth. The standard test also samples the exact former failure time, impact, peak and recontact. It requires the correct fourth tooth and positive clearance within numerical resolution, with at most 0.000025 scene units at those loose-dog samples. Clearance under load remains a fit residual and should not be interpreted as a physical air gap.
+
+Run ../Handoff/hilda_reading.gd and ../Handoff/reading_desks.gd with graphical rendering, a fresh disposable APPDATA per invocation, HILDA_QA=isolated, SERENA_TEST_PROFILE=isolated and SHOTS set to an existing directory. The tests type on each desk, check anchoring through magnification, reset the view and compare the document or impression history. Inspect read31.png, g27.png and s32.png for legibility.
+
+The writing desks use the same wheel ratio and cursor anchor. Godiva shifts the orthographic center. Hilda and Serena shift the perspective frustum and use ReadingLens for picking. All three shade the display copy of the paper. The page raster, strike strength and exported ink remain independent of zoom.
+
+Methods consulted include Ericson, Real-Time Collision Detection §§5.1.9 and 5.5.1, Nystrom, Game Programming Patterns, Dirty Flag, and Game Programming Gems 6, Catto §2.5 pp. 182–184 on clipping and roundoff and St. John §5.3 p. 437 on interval bounds.

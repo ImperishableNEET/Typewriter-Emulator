@@ -1,4 +1,5 @@
 extends SubViewportContainer
+const Lens = preload("res://machines/ReadingLens.gd")
 signal operated(key:String,shifted:bool)
 signal carriage_changed
 var release_sources:Dictionary={}
@@ -75,13 +76,17 @@ var stock_material:ShaderMaterial
 const PAPER_SHADER="""
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert, specular_disabled;
+uniform float reading = 0.0;
 uniform sampler2D sheet_image : source_color, filter_linear;
 uniform vec4 stock : source_color;
 void fragment() {
 	vec3 face = texture(sheet_image, UV).rgb;
 	vec3 fiber = FRONT_FACING ? face : mix(stock.rgb, face, 0.08);
-	ALBEDO = fiber * 0.65;
-	EMISSION = fiber * 0.32;
+	// Keep natural shading at desk distance. Reduce shadows on the lettering
+	// and increase contrast against the stock only in the reading view.
+	vec3 print_face = clamp(stock.rgb + (fiber-stock.rgb)*2.4,vec3(0.),vec3(1.));
+	ALBEDO = fiber * mix(.65,.15,reading);
+	EMISSION = mix(fiber*.32,print_face*.73,reading);
 	ROUGHNESS = 1.0;
 }
 """
@@ -90,6 +95,7 @@ var last_stock=""
 var last_texture:Texture2D
 var band_materials=[]
 var shift_offset=0.
+var applied_shift_offset := INF
 var return_phase=0.
 var return_duration=.37
 var bail_angle=0.
@@ -118,6 +124,7 @@ var key_latched=false
 var active=true
 func vec(a)->Vector3:return Vector3(a[0],a[1],a[2])
 func setup(w):
+	applied_shift_offset = INF
 	writer=w;stretch=true;mouse_filter=Control.MOUSE_FILTER_STOP
 	postcard_flex.setup(self)
 	view=SubViewport.new();view.handle_input_locally=false;view.render_target_update_mode=SubViewport.UPDATE_ALWAYS;view.msaa_3d=Viewport.MSAA_2X
@@ -305,7 +312,25 @@ func paper_section(h:float,x:=0.,width:=Vector2(-1.,1.))->Vector2:
 	var point=roller-WRAP*Vector2(sin(a),cos(a))
 	return point+maxf(0.,run-(NIP-EXIT)*WRAP)*Vector2(cos(EXIT),-sin(EXIT))
 
+# Optional timing sink used by Handoff/godiva_benchmark.gd.
+var sheet_profile_enabled := false
+var sheet_timings := []
+const PAPER_STRIPS := 28
+var paper_indices := PackedInt32Array()
+
+func sheet_indices(rows: int) -> PackedInt32Array:
+	# Each adjacent row pair shares the same two-triangle strip pattern.
+	if paper_indices.size() != (rows-1)*PAPER_STRIPS*6:
+		paper_indices.clear()
+		for row in range(1,rows):
+			for strip in PAPER_STRIPS:
+				var a := row*(PAPER_STRIPS+1)+strip
+				var b := a-PAPER_STRIPS-1
+				paper_indices.append_array(PackedInt32Array([a,a+1,b+1,a,b+1,b]))
+	return paper_indices
+
 func update_sheet():
+	var start := Time.get_ticks_usec()
 	var dims=writer.dimensions();var pitch=.025/writer.PITCH
 	var page_width=dims.x*pitch;var page_height=dims.y*pitch
 	var above=(writer.BASE+float(writer.data.half)*writer.LEADING*.5)*pitch+sheet_pull
@@ -323,12 +348,46 @@ func update_sheet():
 	heights.sort()
 	bail_grabs.prepare_sheet(writer)
 	bail_grabs.sheet_profile.prepare_leading(writer,heights[-1])
-	const STRIPS=28
+	var prepared := Time.get_ticks_usec()
+	const STRIPS=PAPER_STRIPS
+	# For a square feed, the arm weights and lateral UVs repeat down the page.
+	# Equal support weights use exactly the same profile at a given height.
+	var straight: bool = skew == 0.
+	var postcard: bool = writer.data.paper == "Postcard"
+	var column_x := PackedFloat64Array()
+	var column_u := PackedFloat64Array()
+	var representatives := PackedInt32Array()
+	var sections := PackedVector2Array()
+	if straight:
+		var known := {}
+		# Round coordinates through Vector2 before evaluating UVs, as on skewed sheets.
+		var span := Vector2(corners[0].x,corners[1].x)
+		for strip in STRIPS+1:
+			var x := lerpf(span.x,span.y,float(strip)/STRIPS)
+			var weight: float = bail_grabs.sheet_profile.weight(x,span)
+			if not known.has(weight):known[weight] = strip
+			representatives.append(known[weight])
+			column_x.append(x)
+			column_u.append((Vector2(x,0)-Vector2(side,0)).x/page_width+.5)
+		sections.resize(STRIPS+1)
 	var row_index:=0
 	for band in range(heights.size()-1):
 		var count=ceili((heights[band+1]-heights[band])/.012)
 		for step in range(0 if band==0 else 1,count+1):
 			var h=lerpf(heights[band],heights[band+1],step/float(count))
+			if straight:
+				var v: float = (above-Vector2(0,h).y)/page_height
+				var width := Vector2(column_x[0],column_x[STRIPS])
+				for strip in STRIPS+1:
+					var source := representatives[strip]
+					if strip == source:
+						sections[strip]=paper_section(h,column_x[strip],width)
+					var point := Vector3(column_x[strip],sections[source].x,sections[source].y)
+					var uv := Vector2(column_u[strip],v)
+					surf.set_uv(uv)
+					surf.add_vertex(postcard_flex.deform(uv, point) if postcard else point)
+				row_index+=1
+				continue
 			var left_x=INF
 			var right_x=-INF
 			for edge in 4:
@@ -348,15 +407,21 @@ func update_sheet():
 				var uv := Vector2(local.x/page_width+.5,(above-local.y)/page_height)
 				var point := Vector3(x,section.x,section.y)
 				surf.set_uv(uv)
-				surf.add_vertex(postcard_flex.deform(uv, point) if writer.data.paper == "Postcard" else point)
-			if row_index>0:
-				for strip in STRIPS:
-					var a=row_index*(STRIPS+1)+strip
-					var b=a-STRIPS-1
-					for index in [a,a+1,b+1,a,b+1,b]:surf.add_index(index)
+				surf.add_vertex(postcard_flex.deform(uv, point) if postcard else point)
 			row_index+=1
-	surf.generate_normals();sheet.mesh=surf.commit()
+	var sampled := Time.get_ticks_usec()
+	for index in sheet_indices(row_index):
+		surf.add_index(index)
+	var indexed := Time.get_ticks_usec()
+	surf.generate_normals()
+	var normals := Time.get_ticks_usec()
+	sheet.mesh=surf.commit()
+	if sheet_profile_enabled:
+		var finished := Time.get_ticks_usec()
+		sheet_timings.append([finished-start,prepared-start,sampled-prepared,indexed-sampled,normals-indexed,finished-normals])
 func update_camera():
+	if stock_material:
+		stock_material.set_shader_parameter("reading",1.-smoothstep(1.,3.,zoom))
 	if rail_view:
 		rail_label.text="Carriage  %+.2f mm     Guides D  %+.2f mm     F2  Exit\n" % [travel*100.,travel*50.] + "Gold guides • Silver rollers • Type or return to move"
 	inspection.update(self)
@@ -755,8 +820,11 @@ func _process(dt):
 		mat.set_shader_parameter("back",back)
 	update_shift_linkage(dt,shifted,shifted_stroke)
 	shift_offset=.066*shared_shift_depth
-	if groups.has("segment"):groups.segment.position.y=shift_offset
-	for key in writer.meta.bars:groups["bar:"+key].position.y=float(writer.meta.bars[key].pivot[1])+shift_offset
+	if shift_offset != applied_shift_offset:
+		if groups.has("segment"):groups.segment.position.y=shift_offset
+		for key in writer.meta.bars:
+			groups["bar:"+key].position.y=float(writer.meta.bars[key].pivot[1])+shift_offset
+		applied_shift_offset = shift_offset
 	carriage_rig.update(dt)
 	touch_lever.update(dt,int(d.touch_regulator),l_travel)
 	if not grab_providers.is_empty():
@@ -882,7 +950,15 @@ func _gui_input(event):
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN] and not grab_owner:
-			zoom=clampf(zoom*(.91 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.1),.095,12.);update_camera();accept_event()
+			var old:float=zoom
+			zoom=clampf(old*Lens.step(event.button_index==MOUSE_BUTTON_WHEEL_UP),.095/Lens.EXTRA,12.)
+			var delta:Vector2=event.position-size*.5
+			inspection.offset+=(camera.global_basis.x*delta.x-camera.global_basis.y*delta.y)*(old-zoom)/maxf(size.x,size.y)
+			update_camera()
+			accept_event()
+		elif event.button_index==MOUSE_BUTTON_RIGHT and event.double_click and not grab_owner:
+			frame_machine()
+			accept_event()
 		elif event.button_index==MOUSE_BUTTON_LEFT:
 			if grab_owner:finish_grab(true)
 			var hit=choose_grab(event.position)

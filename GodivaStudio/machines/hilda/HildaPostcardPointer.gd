@@ -36,4 +36,4 @@ func arm(camera: Camera3D, picked: Dictionary):
 func pull(camera: Camera3D, start: Vector2, end: Vector2) -> Vector3:
 	var offset := camera.project_position(end,depth)-camera.project_position(start,depth)
 	var bias := offset.length()*.35+offset.dot(camera.global_basis.y)*.65
-	return offset-camera.project_ray_normal(start)*bias
+	return offset-preload("res://machines/ReadingLens.gd").screen_ray(camera,start)*bias

@@ -116,7 +116,7 @@ func begin():
 func drag(pointer:Vector2):
 	var m = rig.get_ref()
 	var coords:Vector2 = pointer * Vector2(m.view.size) / m.size
-	var ray:Vector3 = m.camera.project_ray_normal(coords)
+	var ray:Vector3 = m.pointer_ray(coords)
 	var origin:Vector3 = m.camera.project_ray_origin(coords)
 	var plane := Plane(-m.camera.global_basis.z, m.model.to_global(parked_tip()))
 	var hit = plane.intersects_ray(origin,ray)
