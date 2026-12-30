@@ -48,3 +48,16 @@ For visible timing use --path GodivaStudio --fixed-fps 60 --audio-driver Dummy -
 | Key to rendered frame | 233.47 ms | 26.59 ms | 263.22 ms | 29.02 ms |
 
 The final platen and reader RGBA images matched byte for byte. One control pixel outside the paper varied by one red level in the desktop screenshot. Both displays share the ordinary ink. The blue diagnostic reader uses an independent compositor. The separate full-page benchmark starts with 3,072 marks and adds 24 overstrikes. Median compositor time went from 123.92 to 7.83 ms in the graphical parity run, excluding the image comparison. This is a local measurement on one machine.
+
+## Godiva paper mesh and Return
+
+The current builder fills packed position and UV buffers in the original row order, then submits them with the cached strip indices through SurfaceTool.create_from_arrays. Godot still generates the normals and tangents. Each rebuild creates a fresh mesh for the paper picker.
+
+Use an isolated APPDATA and set GODIVA_BENCH_PROFILE to the same directory. Set PAPER_ORACLE to a trusted copy of GodivaStudio/Machine.gd from commit 4ffca56 outside the project. Run Godot 4.4.1 with --headless --path GodivaStudio --fixed-fps 60 --audio-driver Dummy and the following scripts.
+
+- ../Handoff/godiva_benchmark.gd with --quit-after 2500 alternates the original and updated builders on the same desk, reversing the order on the second pass. The timing is for the synchronous Return command. It excludes animation and display latency. Without PAPER_ORACLE the script measures only the current desk.
+- ../Handoff/godiva_mesh.gd with --quit-after 1800 compares the packed bytes of positions, normals, tangents, UVs and indices plus bounds on 24 returns and 168 additional poses. The poses include both stocks, positive and negative skew, side offsets, support travel, sheet pull and pinned postcard bends.
+
+The final local Windows preview measured 24 returns per builder. Median Return fell from 14.79 to 11.15 ms and p95 from 16.40 to 13.06 ms. Median index submission fell from 2.60 to 0.36 ms. Sampling fell from 4.75 to 3.72 ms. Normal generation remains the largest part at 6.13 ms. Host load affected timings, so compare paired runs.
+
+For the rendered comparison run ../Handoff/godiva_return_views.gd with graphics enabled and SHOTS set to a fresh folder. Use the same script on the original project. Both runs fix the return duration at 0.37 seconds for the moving capture because gesture timing otherwise depends on typing cadence. The front, angled and cutaway views matched pixel for pixel at rest, halfway and settled.

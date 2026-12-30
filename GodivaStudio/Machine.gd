@@ -334,7 +334,6 @@ func update_sheet():
 	var dims=writer.dimensions();var pitch=.025/writer.PITCH
 	var page_width=dims.x*pitch;var page_height=dims.y*pitch
 	var above=(writer.BASE+float(writer.data.half)*writer.LEADING*.5)*pitch+sheet_pull
-	var surf=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Slice the registered page parallel to the axle. With a skewed sheet,
 	# joining only its two side edges would cut chords through the platen.
 	var skew=float(writer.data.paper_skew)
@@ -358,10 +357,11 @@ func update_sheet():
 	var column_u := PackedFloat64Array()
 	var representatives := PackedInt32Array()
 	var sections := PackedVector2Array()
+	var span := Vector2.ZERO
 	if straight:
 		var known := {}
 		# Round coordinates through Vector2 before evaluating UVs, as on skewed sheets.
-		var span := Vector2(corners[0].x,corners[1].x)
+		span = Vector2(corners[0].x,corners[1].x)
 		for strip in STRIPS+1:
 			var x := lerpf(span.x,span.y,float(strip)/STRIPS)
 			var weight: float = bail_grabs.sheet_profile.weight(x,span)
@@ -370,23 +370,35 @@ func update_sheet():
 			column_x.append(x)
 			column_u.append((Vector2(x,0)-Vector2(side,0)).x/page_width+.5)
 		sections.resize(STRIPS+1)
-	var row_index:=0
+	# Preserve the exact row spacing and vertex order, including the
+	# narrow end bands of a skewed sheet. Allocate each buffer once.
+	var row_count := 1
+	var samples := PackedInt32Array()
 	for band in range(heights.size()-1):
-		var count=ceili((heights[band+1]-heights[band])/.012)
+		var count := ceili((heights[band+1]-heights[band])/.012)
+		samples.append(count)
+		row_count += count
+	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	vertices.resize(row_count*(STRIPS+1))
+	uvs.resize(vertices.size())
+	var index := 0
+	for band in samples.size():
+		var count := samples[band]
 		for step in range(0 if band==0 else 1,count+1):
 			var h=lerpf(heights[band],heights[band+1],step/float(count))
 			if straight:
 				var v: float = (above-Vector2(0,h).y)/page_height
-				var width := Vector2(column_x[0],column_x[STRIPS])
 				for strip in STRIPS+1:
 					var source := representatives[strip]
 					if strip == source:
-						sections[strip]=paper_section(h,column_x[strip],width)
-					var point := Vector3(column_x[strip],sections[source].x,sections[source].y)
+						sections[strip]=paper_section(h,column_x[strip],span)
+					var section := sections[source]
+					var point := Vector3(column_x[strip],section.x,section.y)
 					var uv := Vector2(column_u[strip],v)
-					surf.set_uv(uv)
-					surf.add_vertex(postcard_flex.deform(uv, point) if postcard else point)
-				row_index+=1
+					uvs[index] = uv
+					vertices[index] = postcard_flex.deform(uv, point) if postcard else point
+					index += 1
 				continue
 			var left_x=INF
 			var right_x=-INF
@@ -406,12 +418,19 @@ func update_sheet():
 				var section=paper_section(h,x,width)
 				var uv := Vector2(local.x/page_width+.5,(above-local.y)/page_height)
 				var point := Vector3(x,section.x,section.y)
-				surf.set_uv(uv)
-				surf.add_vertex(postcard_flex.deform(uv, point) if postcard else point)
-			row_index+=1
+				uvs[index] = uv
+				vertices[index] = postcard_flex.deform(uv, point) if postcard else point
+				index += 1
 	var sampled := Time.get_ticks_usec()
-	for index in sheet_indices(row_index):
-		surf.add_index(index)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = sheet_indices(row_count)
+	# Use the same native smoothing pass as the original builder. The
+	# mesh remains a new resource so the paper picker refreshes its cache.
+	var surf := SurfaceTool.new()
+	surf.create_from_arrays(arrays,Mesh.PRIMITIVE_TRIANGLES)
 	var indexed := Time.get_ticks_usec()
 	surf.generate_normals()
 	var normals := Time.get_ticks_usec()
