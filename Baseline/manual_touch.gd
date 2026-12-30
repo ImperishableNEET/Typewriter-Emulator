@@ -61,6 +61,11 @@ func run():
 			await process_frame
 			await RenderingServer.frame_post_draw
 			root.get_texture().get_image().save_png(OS.get_environment("SHOTS")+("/hilda.png" if hilda else "/godiva.png"))
+		# Give the audio mixer time to release the last strike before freeing
+		# the desk. A headless frame can finish before the next audio mix.
+		var audio = desk.strike_audio if hilda else desk.mechanism_audio
+		audio.stop_all()
+		await create_timer(0.15).timeout
 	current_scene.queue_free()
 	for i in 8: await process_frame
 	if not failed: print("MANUAL_TOUCH_OK")
