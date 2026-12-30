@@ -345,12 +345,22 @@ func update_clearance():
 		overlays[i].albedo_color = Color(color,.58)
 		dog.material_overlay = overlays[i] if gap <= 2.*clearance.EPS else null
 
-func plot():
+# Only the graph depends on this cache. The live pose, contact and
+# material readings continue to use the exact, unsampled stroke time.
+var curve_inputs := PackedFloat64Array()
+var curve_points := PackedVector2Array()
+var curve_guides := PackedFloat64Array()
+
+func ensure_curve():
+	var inputs := PackedFloat64Array([lift.value, delay.value, pull.value, mass.value,
+		spring.value, play_gap.value, selected.value, tooth_rate.value,
+		rig.band_extension(column()), zoom.selected, chart.size.x])
+	if inputs == curve_inputs: return
+	curve_inputs = inputs
 	var span := chart.size.x
 	var start := window_start()
 	var scale := 50./maxf(2.,ceilf(sample_at(1.).travel))
-	for y in ([5,30,55] if start>=0. else [5,55.-scale,55]):
-		chart.draw_line(Vector2(0,y),Vector2(span,y),Color("#40504c"))
+	curve_guides = PackedFloat64Array([5,30,55] if start>=0. else [5,55.-scale,55])
 	var points := PackedVector2Array()
 	for i in 101:
 		var pose := at_cursor(i*.01,start)
@@ -360,6 +370,14 @@ func plot():
 		var peak := 1.
 		for pt in points: peak = maxf(peak,absf(pt.y))
 		for i in points.size(): points[i].y = 30.+25.*points[i].y/peak
+	curve_points = points
+
+func plot():
+	ensure_curve()
+	var span := chart.size.x
+	for y in curve_guides:
+		chart.draw_line(Vector2(0,y),Vector2(span,y),Color("#40504c"))
+	var points := curve_points
 	chart.draw_polyline(points,Color("#9ae3cc"),2.,true)
 	var cursor := points[int(phase.value)].lerp(points[mini(100,int(phase.value)+1)],fmod(phase.value,1.))
 	chart.draw_line(Vector2(cursor.x,0),Vector2(cursor.x,60),Color("#ffc077"))

@@ -61,3 +61,13 @@ Use an isolated APPDATA and set GODIVA_BENCH_PROFILE to the same directory. Set 
 The final local Windows preview measured 24 returns per builder. Median Return fell from 14.79 to 11.15 ms and p95 from 16.40 to 13.06 ms. Median index submission fell from 2.60 to 0.36 ms. Sampling fell from 4.75 to 3.72 ms. Normal generation remains the largest part at 6.13 ms. Host load affected timings, so compare paired runs.
 
 For the rendered comparison run ../Handoff/godiva_return_views.gd with graphics enabled and SHOTS set to a fresh folder. Use the same script on the original project. Both runs fix the return duration at 0.37 seconds for the moving capture because gesture timing otherwise depends on typing cadence. The front, angled and cutaway views matched pixel for pixel at rest, halfway and settled.
+
+## Hilda escapement graph
+
+Run ../Handoff/hilda_graph.gd in a disposable APPDATA with HILDA_QA=isolated. Set GRAPH_ORACLE to a trusted copy of GodivaStudio/machines/hilda/HildaStudy.gd from ea596ff outside the project. Use Godot 4.4.1 with --path GodivaStudio --audio-driver Dummy --quit-after 1600. Set SHOTS to an existing directory for screenshots. Headless mode runs the numerical comparisons. The graphical run also alternates the old and new draw callbacks on the same chart.
+
+The curve uses the eight experiment controls, drawband extension, selected time window and chart width. On a cursor move, the chart reuses its 101 points and guides. It still interpolates the marker between adjacent points. The live mechanism computes the exact pose independently of the graph.
+
+The local Windows preview measured 240 draws per method across full stroke and holding impact. Plot callback median fell from 2.854 to 0.158 ms and p95 from 5.447 to 0.344 ms. The original sampled 102 or 103 poses per draw. The cached draw sampled zero on cursor moves. These timings cover the drawing callback, excluding the mechanism update and GPU presentation.
+
+All 22 curves and guide sets matched byte for byte, including changes to settings, width and stock. The 1,212 cursor poses included 264 rebound samples. The test also checks first impact, peak, separation, rebound and recontact for the four-tooth skip. All 13 graph captures matched exactly. The clearance sweep found no unintended crossings in the five test configurations.
