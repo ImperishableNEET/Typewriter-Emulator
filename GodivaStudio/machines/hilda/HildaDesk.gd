@@ -31,6 +31,10 @@ var shift_chord := false
 var pending_shift_release := false
 var correcting_space_source := ""
 var documents = preload("res://machines/hilda/HildaDocuments.gd").new()
+const Wooting = preload("res://WootingTouch.gd")
+var wooting := Wooting.new()
+const ManualTouch = preload("res://ManualTouch.gd")
+var analog_control: ManualTouch
 var touch_control := OptionButton.new()
 var ribbon_control := OptionButton.new()
 var ribbon_readout: Label
@@ -194,6 +198,10 @@ func _ready():
 	footer.add_child(support)
 	var layout := layout_control
 	footer.add_child(layout)
+	if OS.get_name() == "Windows":
+		analog_control = ManualTouch.new()
+		footer.add_child(analog_control)
+		analog_control.setup(wooting,true)
 	layout.text = "Olympia layout"
 	layout.focus_mode = Control.FOCUS_NONE
 	layout.button_pressed = writer.data.physical
@@ -333,6 +341,8 @@ func build_machine_settings():
 	add_child(machine_settings)
 	var fields := VBoxContainer.new()
 	machine_settings.add_child(fields)
+	if OS.get_name() == "Windows":
+		analog_control.add_settings(fields,machine_settings)
 	var captions := {
 		"touch": "Touch variation", "alignment": "Alignment wear", "freshness": "Ribbon freshness",
 		"volume": "Master volume", "keys_volume": "Keys and spacebar", "controls_volume": "Carriage and controls",
@@ -434,18 +444,18 @@ func _unhandled_key_input(event:InputEvent):
 		var character := String.chr(event.unicode)
 		if writer.mappings.has(character) or character==" ":
 			stop_demo()
-			type_character(character)
+			type_character(character,false,false,-1.,Wooting.hid_for(code))
 			get_viewport().set_input_as_handled()
 		return
 	if not writer.data.physical: code = event.keycode
 	if not writer.data.physical and not event.shift_pressed and code in [KEY_1, KEY_KP_1]:
 		stop_demo()
-		type_character("1")
+		type_character("1",false,false,-1.,Wooting.hid_for(code))
 		get_viewport().set_input_as_handled()
 		return
 	var printable:String = machine_profile.keyboard.physical_pair(code)
 	if not printable.is_empty():
-		press_cap(printable,event.shift_pressed)
+		press_cap(printable,event.shift_pressed,-1.,Wooting.hid_for(code))
 		get_viewport().set_input_as_handled()
 		return
 	var chars := {KEY_BACKSPACE:"\b", KEY_ENTER:"\n", KEY_KP_ENTER:"\n"}
@@ -534,7 +544,7 @@ func change_shift(source: String, held: bool, pointer := false):
 	machine.set_shift(not shift_keys.is_empty())
 	strike_audio.play_service("shift_press" if held else "shift_release", 1.0, "normal", source)
 
-func press_cap(key:String, shifted:bool, strength := -1.0):
+func press_cap(key:String, shifted:bool, strength := -1.0, hid := 0):
 	stop_demo()
 	if key == "Space":
 		type_character(" ", false, false, strength)
@@ -542,7 +552,7 @@ func press_cap(key:String, shifted:bool, strength := -1.0):
 	var faces:Array = machine_profile.keyboard.faces_for(key)
 	if faces.size()==2:
 		var upper:bool = shifted or writer.data.locked or not shift_keys.is_empty()
-		type_character(faces[int(upper)], upper and faces[0]==faces[1], true, strength)
+		type_character(faces[int(upper)], upper and faces[0]==faces[1], true, strength, hid)
 
 func show_key_guide():
 	var guide := AcceptDialog.new()
@@ -611,7 +621,7 @@ func type_demo_character():
 	else:
 		demo_timer.start(clampf(writer.paste_interval(glyph,queued_text[demo_index],5.5),0.11,0.4))
 
-func type_character(character:String, duplicate_face_shift:=false, exact_face:=false, pointer_strength := -1.0):
+func type_character(character:String, duplicate_face_shift:=false, exact_face:=false, pointer_strength := -1.0, hid := 0):
 	if viewed_page >= 0 or not writer.data.sheet_loaded or machine.registration_pulled or machine.return_pull.active or machine.hand_paper.remaining_feed() > 0: return
 	if character in [" ", "\b", "\t", "\n"]: release_correcting_space()
 	if writer.data.locked and not exact_face and writer.mappings.has(character):
@@ -624,7 +634,9 @@ func type_character(character:String, duplicate_face_shift:=false, exact_face:=f
 	var prior_platen:float = writer.data.platen_half
 	var clock := Time.get_ticks_msec()
 	writer.postcard_registration = machine.postcard_flex.registration()
-	var event = writer.action(character, clock, true, false, pointer_strength, true)
+	var analog := hid != 0 and wooting.connected
+	var pressed_ms := Time.get_unix_time_from_system()*1000. if analog else 0.
+	var event = writer.action(character, clock, true, analog, pointer_strength, true)
 	if event.is_empty():
 		if character == " " and writer.data.col != prior_column:
 			machine.space_advance(prior_column)
@@ -642,13 +654,23 @@ func type_character(character:String, duplicate_face_shift:=false, exact_face:=f
 	else:
 		# Both faces on the comma and period slugs print the same character.
 		if duplicate_face_shift: event.shift = true
+		# A shallow actuation point can generate the key event before the
+		# reader has measured the rest of the downstroke.
+		if analog: match_downstroke(event,hid,pressed_ms)
 		machine.strike(event, func():
+			if analog and not event.has("downstroke_speed"):
+				match_downstroke(event,hid,pressed_ms)
 			if writer.owns_event(event) and not event.miss and not event.jam: strike_audio.play_strike(event)
 			writer.postcard_registration = machine.postcard_flex.strike_registration(float(event.col))
 			writer.deposit(event)
 			refresh())
 	if writer.bell: strike_audio.play_service("bell")
 	save_timer.start()
+
+func match_downstroke(event: Dictionary, hid: int, pressed_ms: float):
+	var speed := wooting.take_speed(hid,pressed_ms)
+	if speed > 0.:
+		writer.apply_downstroke(event,speed,event.ribbon_transfer,wooting.touch_fraction(speed))
 
 func sound_service(tag: String, clock: int):
 	var gesture: Dictionary = writer.service_profile(tag, clock)
@@ -662,6 +684,7 @@ func reset_mechanism():
 	carriage_controls_changed()
 
 func release_inputs():
+	wooting.samples.clear()
 	release_correcting_space()
 	shift_keys.clear()
 	shift_chord = false

@@ -2,9 +2,15 @@
 
 Three typewriters from my desk, reconstructed in Godot. Type a line on the Hermes or the Olympia and the whole carriage moves under your hands. Switch to the IBM and the paper stays put while a little metal ball travels across the page.
 
-**[Download for Windows x64](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Typewriter-Emulator-v0.6.0-Windows-x64.zip)** · [Watch all three with sound (17 seconds)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Three-desks-v0.6.0.mp4) · [What’s new in 0.6.0](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/tag/v0.6.0)
+**[Download for Windows x64](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.1/Typewriter-Emulator-v0.6.1-Windows-x64.zip)** · [Watch all three with sound (17 seconds)](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/download/v0.6.0/Three-desks-v0.6.0.mp4) · [What’s new in 0.6.1](https://github.com/ImperishableNEET/Typewriter-Emulator/releases/tag/v0.6.1)
 
 Extract the ZIP, open **Typewriter Emulator.exe**, and choose a desk from **Machines**. Each machine keeps its own draft. The app remembers where you left off.
+
+## Wooting keyboards
+
+On Windows, turn on **Wooting** in the bottom toolbar on Godiva or Hilda. Hover over the switch to check the reader status. The two manual desks share one preference and calibration. A faster printing keystroke produces a firmer strike. Use **Calibrate touch** under **Machine controls → Machine** on Godiva or **Machine → Touch, ink and sound** on Hilda.
+
+Serena uses key travel to trigger the powered mechanism. Her switch is separate. The Windows ZIP includes the reader. Install the [Wooting Analog SDK](https://github.com/WootingKb/wooting-analog-sdk/blob/develop/docs/INSTALL.md) for live input. Ordinary typing remains available with simulated touch when the reader is unavailable.
 
 ## Read the type on the page
 

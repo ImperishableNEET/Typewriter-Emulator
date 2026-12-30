@@ -32,6 +32,9 @@ try {
     Check 'SERENA_PULL_CORRECTION_POINTER_OK' @('--script',(Join-Path $root 'Baseline/Serena/pull_correction_pointer.gd'))
     Check 'HILDA_POSTCARD_FLEX_OK' @('--script',(Join-Path $root 'Baseline/Hilda/postcard_flex.gd'))
     Check 'SHARED_TABS_OK' @('--script',(Join-Path $root 'Baseline/shared_tabs.gd'))
+    if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+        Check 'MANUAL_TOUCH_OK' @('--script',(Join-Path $root 'Baseline/manual_touch.gd'))
+    }
     & (Join-Path $root 'Baseline/TabStops/Verify.ps1') -Godot $engine
 } finally {
     $env:APPDATA,$env:GODIVA_FIXTURE_DIR,$env:HILDA_QA,$env:HILDA_PROOF,$env:SERENA_TEST_PROFILE = $prior

@@ -9,7 +9,7 @@ const Paper=preload("res://Paper.gd")
 const Publish=preload("res://Publish.gd")
 const Wooting=preload("res://WootingTouch.gd")
 var wooting=Wooting.new()
-var wooting_status:Label
+var analog_control
 const BG="#182922"
 const SURFACE="#263a30"
 const LINE="#46594c"
@@ -161,6 +161,10 @@ func build_ui():
 	ribbon_button.tooltip_text="   ".join(ribbon_keys)
 	btn(toolbar,"↵  Return",func():type_char("\n"));btn(toolbar,"½ line ↑",func():roll_page(-1));btn(toolbar,"½ line ↓",func():roll_page(1))
 	btn(toolbar,"Margin release",tap_margin_release,"\\ or | • pass the margin or clear jammed typebars");space(toolbar);queue_button=btn(toolbar,"Paste & type",paste_or_pause,"Ctrl+V • check the clipboard, then type it")
+	if OS.get_name()=="Windows":
+		analog_control=preload("res://ManualTouch.gd").new()
+		toolbar.add_child(analog_control)
+		analog_control.setup(wooting,not test_mode)
 	var foot=row(main);status=lbl(foot,"",14,SOFT);space(foot);info=lbl(foot,"",14,ACCENT)
 	writer.ribbon_slack_changed.connect(func():
 		ribbon_readout.text=writer.ribbon_summary()
@@ -497,23 +501,7 @@ func build_settings():
 	lbl(machine_page,"Typing action",21,FG,true)
 	var options=settings_flow(machine_page);toggle_setting(options,"mechanical","Mechanical faults");toggle_setting(options,"physical","Physical layout");toggle_setting(options,"carbon","Carbon copy")
 	if OS.get_name()=="Windows":
-		var touch_row=settings_flow(machine_page)
-		var analog=CheckButton.new();touch_row.add_child(analog);analog.text="Wooting analog touch"
-		var config=ConfigFile.new()
-		if not test_mode and config.load("user://wooting.cfg")==OK:
-			analog.button_pressed=config.get_value("input","enabled",false)
-			var stored=config.get_value("input","curve",[])
-			if Wooting.valid_curve(stored):wooting.anchors=stored
-		if analog.button_pressed:wooting.start()
-		wooting_status=lbl(touch_row,wooting.status,14,SOFT)
-		var calibration=preload("res://TouchCalibration.gd").new()
-		machine_page.add_child(calibration)
-		calibration.setup(wooting,config,settings)
-		analog.toggled.connect(func(enabled):
-			if enabled:wooting.start()
-			else:wooting.clean_up()
-			config.set_value("input","enabled",enabled)
-			config.save("user://wooting.cfg"))
+		analog_control.add_settings(machine_page,settings)
 	for a in [["touch","Touch variation"],["alignment","Alignment wear"],["freshness","Ribbon freshness"]]:slider(machine_page,a[0],a[1])
 	lbl(sound_page,"Sound levels",21,FG,true)
 	for a in [["volume","Master volume"],["keys_volume","Keys and spacebar"],["controls_volume","Carriage and controls"]]:slider(sound_page,a[0],a[1])
@@ -905,8 +893,6 @@ func _process(dt):
 		if flex_controls.visible:
 			var slip: Vector2 = writer.postcard_registration * 100.
 			flex_readout.text = "Paper at type point   Δx %+.2f mm   Δfeed %+.2f mm" % [slip.x, slip.y]
-	wooting.poll()
-	if wooting_status and wooting_status.text!=wooting.status:wooting_status.text=wooting.status
 	if save_tick>=0:
 		save_tick-=dt
 		if save_tick<0 and not test_mode and not writer.save_file(machine_profile.autosave_path):notice("Autosave failed • use Save as")
@@ -933,8 +919,6 @@ func _notification(what):
 		release_margin_key()
 		wooting.samples.clear()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and writer and not test_mode:writer.save_file(machine_profile.autosave_path)
-func _exit_tree():
-	wooting.clean_up()
 func toggle_shift_lock():
 	writer.data.locked=not writer.data.locked
 	changed()
